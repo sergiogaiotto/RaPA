@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from playwright.async_api import CDPSession
+from playwright.async_api import Error as PlaywrightError
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
@@ -124,6 +126,12 @@ async def test_slow_viewer_gets_the_latest_frame_without_queueing(
         token,
         _,
     ):
+        page = host.page
+        assert page is not None
+        # O hospedeiro abre o endereço inicial junto com o canal: o script vai na página do
+        # portal já carregada, não na aba em branco que a navegação ainda vai trocar (e
+        # destruir no meio do evaluate).
+        await page.wait_for_url(f"{portal_v1.base_url}/login", timeout=15_000)
         ws = await connect(
             f"ws://127.0.0.1:{host.port}/",
             additional_headers={"Authorization": f"Bearer {token}"},
@@ -134,12 +142,6 @@ async def test_slow_viewer_gets_the_latest_frame_without_queueing(
             async with asyncio.timeout(15):
                 while not isinstance(await ws.recv(), bytes):
                     pass
-            page = host.page
-            assert page is not None
-            # O hospedeiro abre o endereço inicial junto com o canal, então o primeiro quadro pode
-            # ser o da aba em branco: o script vai na página do portal já carregada, não num
-            # documento que a navegação ainda vai trocar (e destruir no meio do evaluate).
-            await page.wait_for_url(f"{portal_v1.base_url}/login", timeout=15_000)
             # Ninguém lê enquanto a página muda sem parar: o hospedeiro segue confirmando os
             # quadros ao navegador e guarda no máximo o mais novo, sem fila de imagens velhas.
             before = host.frames
@@ -158,6 +160,48 @@ async def test_slow_viewer_gets_the_latest_frame_without_queueing(
                         received += 1
         finally:
             await ws.close()
+
+
+async def test_the_screen_starts_even_if_the_browser_refused_it_during_a_navigation(
+    chromium_path: str,
+    portal_v1: RunningPortal,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A pessoa conecta enquanto o endereço inicial ainda abre, e o Chromium recusa o início da
+    # tela ("Not attached to an active page", na troca do processo da página): a tela começa
+    # quando a página nova entra, sem esperar a pessoa mudar o tamanho.
+    navigate = SessionHost._navigate
+
+    async def later(self: SessionHost, url: str, *, first: bool = False) -> None:
+        if first:
+            await asyncio.sleep(1.5)
+        await navigate(self, url, first=first)
+
+    send = CDPSession.send
+    refused: list[str] = []
+
+    async def refuse_once(self: CDPSession, method: str, params: Any = None) -> Any:
+        if method == "Page.startScreencast" and not refused:
+            refused.append(method)
+            raise PlaywrightError(
+                "Protocol error (Page.startScreencast): Not attached to an active page"
+            )
+        return await send(self, method, params)
+
+    monkeypatch.setattr(SessionHost, "_navigate", later)
+    monkeypatch.setattr(CDPSession, "send", refuse_once)
+    async with (
+        running_host(chromium_path, f"{portal_v1.base_url}/login", tmp_path) as (host, token, _),
+        live(host, token) as client,
+    ):
+        await client.event("pronta")
+        await client.wait_for(lambda: refused, what="a recusa do início da tela")
+        assert not client.frames
+        await client.page("/login")
+        await client.wait_for(lambda: client.frames, what="um quadro depois da navegação")
+        assert client.frames[-1].startswith(JPEG)
+        assert refused == ["Page.startScreencast"]
 
 
 async def test_demonstration_by_input_messages_is_recorded_without_secrets(

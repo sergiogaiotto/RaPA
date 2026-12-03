@@ -111,15 +111,23 @@ async def test_navigation_never_reaches_the_control_plane_network(
                 " document.getElementById('l').href = u; }",
                 f"http://127.0.0.1:{port}/link",
             )
-            await client.click_on(page.locator("#l"))
-            await asyncio.sleep(1.5)
-            # Um fetch e um iframe da página, que não passam por navegação nenhuma.
+            # Um fetch da página do portal, que não passa por navegação nenhuma. Antes do clique:
+            # depois dele, a página de erro da navegação recusada destruiria o documento no meio
+            # do evaluate se demorasse a entrar.
             fetched = await page.evaluate(
                 "async (u) => { try { return await (await fetch(u)).text(); }"
                 " catch (e) { return 'recusado'; } }",
                 f"http://127.0.0.1:{port}/fetch",
             )
             assert MARK not in fetched
+            await client.click_on(page.locator("#l"))
+            # O clique abre a navegação recusada, que termina na página de erro. Pela URL: o
+            # wait_for_url falharia com o próprio erro da navegação se ela ainda não tivesse entrado.
+            for _ in range(150):
+                if page.url.startswith("chrome-error:"):
+                    break
+                await asyncio.sleep(0.1)
+            assert page.url.startswith("chrome-error:"), page.url
             assert MARK not in await _titles(host)
             assert not [e for e in client.of("pagina") if e.get("titulo") == MARK]
             # A pessoa fica sabendo por que a página não abriu.

@@ -229,6 +229,13 @@ async def test_live_view_in_a_real_browser_types_accents_and_secrets(
                 await expect(address).to_have_value(f"{portal_v1.base_url}/inicio")
                 # A barra de endereço do navegador da nuvem.
                 await address.fill(f"{portal_v1.base_url}/protocolo")
+                # Com o foco nela, a barra não segue a página e ficaria com o texto digitado: no
+                # mesmo envio (depois do da tela, que já leu o endereço), ela se esvazia e solta o
+                # foco, e só o "pagina" do hospedeiro com /protocolo a preenche de novo.
+                await address.evaluate(
+                    "a => a.form.addEventListener('submit', () => { a.value = ''; a.blur(); },"
+                    " { once: true })"
+                )
                 await address.press("Enter")
                 await expect(address).to_have_value(f"{portal_v1.base_url}/protocolo")
                 await measure.goto(f"{portal_v1.base_url}/login")

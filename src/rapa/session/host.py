@@ -220,6 +220,8 @@ class SessionHost:
         self._page: Page | None = None
         self._cdp: CDPSession | None = None
         self._casting = False
+        #: Um Page.startScreencast por vez (a conexão, o tamanho e a navegação pedem o início).
+        self._casting_lock = asyncio.Lock()
         self._size = (config.width, config.height)
         self._screen: tuple[int, int] | None = None
         self._mouse = MouseState()
@@ -457,6 +459,10 @@ class SessionHost:
             if page.url.startswith("chrome-error:"):
                 # Um link, um redirecionamento ou o "navegar" para um endereço interno.
                 self._warn_refused()
+            # O Chromium recusa o Page.startScreencast enquanto troca o processo da página (a
+            # pessoa conectou durante a navegação, por exemplo a do endereço inicial): a tela
+            # começa com o documento novo, sem esperar a pessoa mudar o tamanho.
+            self._spawn(self._start_screencast)
             self._spawn(self._send_page_info)
 
     def _on_load(self, page: Page) -> None:
@@ -515,24 +521,26 @@ class SessionHost:
     # -- tela ------------------------------------------------------------------
 
     async def _start_screencast(self) -> None:
-        cdp = self._cdp
-        if cdp is None or self._casting or self._client is None:
-            return
-        width, height = self._size
-        try:
-            await cdp.send(
-                "Page.startScreencast",
-                {
-                    "format": "jpeg",
-                    "quality": self.config.jpeg_quality,
-                    "maxWidth": width,
-                    "maxHeight": height,
-                    "everyNthFrame": 1,
-                },
-            )
-        except PlaywrightError:
-            return
-        self._casting = cdp is self._cdp
+        async with self._casting_lock:
+            cdp = self._cdp
+            if cdp is None or self._casting or self._client is None or self._stopping:
+                return
+            width, height = self._size
+            try:
+                await cdp.send(
+                    "Page.startScreencast",
+                    {
+                        "format": "jpeg",
+                        "quality": self.config.jpeg_quality,
+                        "maxWidth": width,
+                        "maxHeight": height,
+                        "everyNthFrame": 1,
+                    },
+                )
+            except PlaywrightError:
+                # Tenta de novo na próxima navegação da página, no tamanho ou na conexão.
+                return
+            self._casting = cdp is self._cdp
 
     async def _stop_screencast(self) -> None:
         cdp, self._casting = self._cdp, False

@@ -47,7 +47,7 @@ src/rapa/
   ui/         interface em NiceGUI (python -m rapa.ui para o modo de desenvolvimento)
   server.py   o serviço num processo só: REST, MCP, interface e despachante
   fixtures/   portais de teste e robôs de exemplo
-deploy/       imagens (docker), chart Helm, Argo CD, Keycloak, gVisor, rede, banco e o CI do kind
+deploy/       imagens (docker), chart Helm, Argo CD, Keycloak, gVisor, rede, banco, o CI do kind e o compose da VPS
 tests/        testes automatizados (pytest)
 docs/         plano e documentação
 ```
@@ -136,6 +136,10 @@ Quem administra a empresa abre **Empresa** para dar e tirar papéis (por área o
 A tela de uma execução que terminou mostra as **Evidências**: as telas em miniatura (clique para ver grande), o vídeo da falha e os arquivos baixados, com tamanho e data. Pela API, `GET /v1/execucoes/{id}/artefatos` lista os artefatos e `GET /v1/execucoes/{id}/artefatos/{nome}` baixa um deles (a saída de um passo de download é esse nome). Quem vê a execução vê as evidências. O vídeo só é guardado quando a execução falha ou fica indeterminada, e só se o robô não digita credencial do cofre fora de um campo de senha; `RAPA_VIDEO_EM_FALHAS=0` desliga a gravação, que precisa do `ffmpeg` do Playwright no executor (`playwright install ffmpeg`; sem ele, as execuções rodam sem vídeo, e o servidor avisa no log ao subir). O despachante apaga o que venceu uma vez por hora: as telas e o vídeo de execuções que deram certo depois de `RAPA_RETENCAO_SUCESSO_DIAS` (7); as evidências (tudo de uma execução que falhou ou ficou indeterminada, e os arquivos baixados das que deram certo) e os retratos do conserto depois de `RAPA_RETENCAO_FALHAS_DIAS` (90); as chaves de idempotência vencidas; e os eventos depois de `RAPA_RETENCAO_EVENTOS_DIAS` (400). Esses prazos ainda estão a validar com o jurídico; o que foi apagado aparece como **expirado**. Nada de uma empresa congelada expira: as evidências dela ficam para a exportação da saída da empresa.
 
 Os arquivos de entrada (para robôs que enviam arquivos) ficam em `RAPA_PASTA_ARQUIVOS`, numa subpasta por empresa: `<RAPA_PASTA_ARQUIVOS>/<uuid da empresa>/<arquivo>`. Cada execução só enxerga a subpasta da própria empresa; arquivos soltos na raiz não valem. `/saude` responde 503 enquanto o despachante do processo estiver parado, e `/saude/pronto` também quando o banco (ou o OpenBao e o S3, se configurados) não responde. Localmente, os segredos vêm do arquivo de `RAPA_SEGREDOS_DEV` (com `RAPA_DEV=1`) e os artefatos ficam em `RAPA_PASTA_ARTEFATOS`; o cofre, o S3, as execuções em pods e a observabilidade têm as variáveis em [docs/OPERACAO.md](docs/OPERACAO.md) (1.11).
+
+## Instalar numa VPS
+
+Para uma máquina só (por exemplo, o Gerenciador Docker da Hostinger), [deploy/vps/docker-compose.yml](deploy/vps/docker-compose.yml) sobe o RaPA, o PostgreSQL, o Keycloak e o Caddy (HTTPS) a partir de um arquivo autocontido, com duas variáveis (`RAPA_DOMINIO` e `RAPA_ADMIN_SENHA`). O passo a passo e o que essa forma deixa de fora (pods de uso único, OpenBao e S3) estão em [deploy/vps/README.md](deploy/vps/README.md).
 
 ## Instalar no Kubernetes
 

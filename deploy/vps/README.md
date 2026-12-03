@@ -4,7 +4,7 @@ O [`docker-compose.yml`](../../docker-compose.yml) da raiz do repositório sobe 
 
 | Serviço | O que faz |
 | --- | --- |
-| `preparar` | A cada subida: decide o endereço público (`RAPA_DOMINIO` ou o hostname da VPS), sorteia as senhas que faltam (cada uma só no volume de quem a lê), põe o Caddyfile e o realm do Keycloak nos volumes deles e acerta o dono das pastas de dados. Roda e sai. Quando ele muda (outro domínio, outra imagem), o Compose reinicia `rapa`, `keycloak` e `caddy`. |
+| `preparar` | A cada subida: decide o endereço público (`RAPA_DOMINIO` ou o hostname da VPS), sorteia as senhas que faltam (cada uma só no volume de quem a lê), põe o Caddyfile e o realm do Keycloak nos volumes deles e acerta o dono das pastas de dados. Roda e sai. Quando ele muda (outro `RAPA_DOMINIO`, outra imagem), o Compose reinicia `rapa`, `keycloak` e `caddy`. |
 | `banco` (`rapa-banco`) | PostgreSQL 18 com os bancos `rapa` e `keycloak`. |
 | `migracao` | Cria ou acerta os papéis `rapa_owner`, `rapa_app`, `rapa_dispatcher` e `keycloak` e aplica as migrações do RaPA. Roda e sai. Também é por ele que rodam os comandos de administração que precisam do dono das tabelas (passo 4). |
 | `rapa` (`rapa`) | `python -m rapa.server`: interface, REST (`/v1`), MCP (`/mcp`) e despachante, com as execuções e as gravações num Chromium dentro do próprio contêiner. Roda como o usuário 10001, sem nenhuma capacidade, e não enxerga a senha do dono das tabelas. |
@@ -13,13 +13,21 @@ O [`docker-compose.yml`](../../docker-compose.yml) da raiz do repositório sobe 
 
 ## A imagem
 
-`preparar`, `migracao` e `rapa` usam `ghcr.io/sergiogaiotto/rapa-vps`: a imagem de controle (`deploy/docker/Dockerfile`) com os scripts, o Caddyfile e o realm desta pasta ([Dockerfile](Dockerfile)), só para x86_64. O workflow [`.github/workflows/imagem-vps.yml`](../../.github/workflows/imagem-vps.yml) a constrói, confere e publica com as etiquetas `main` e `sha-<commit>`:
+`preparar`, `migracao` e `rapa` usam `ghcr.io/sergiogaiotto/rapa-vps`: a imagem de controle (`deploy/docker/Dockerfile`) com os scripts, o Caddyfile e o realm desta pasta ([Dockerfile](Dockerfile)), só para x86_64. O workflow [`.github/workflows/imagem-vps.yml`](../../.github/workflows/imagem-vps.yml) a constrói, confere (arquivos, scripts e o Chromium aberto como no serviço) e publica:
 
 - depois de cada CI verde de um push ao `main` (o commit que o CI testou);
-- toda segunda-feira, com o Debian e o Chromium do dia (as correções de segurança), se o CI do commit passou;
-- à mão, em **Actions** → **imagem-vps** → **Run workflow**.
+- toda segunda-feira, com os pacotes do Debian e o Chromium do dia (as correções de segurança), se o CI do commit no `main` passou;
+- à mão, em **Actions** → **imagem-vps** → **Run workflow**, se o CI do commit passou.
 
-Na primeira publicação, confira em `https://github.com/sergiogaiotto/RaPA/pkgs/container/rapa-vps` que o pacote é público. Se estiver privado: **Package settings** → **Change visibility** → **Public**. Uma imagem privada a VPS não consegue baixar.
+Cada publicação leva duas etiquetas: `main`, a que o compose baixa (só o commit mais novo do `main` a move), e uma fixa, `sha-<7 primeiros caracteres do commit>-<AAAAMMDD>` (por exemplo `sha-0a6ce47-20261203`), para travar ou voltar de versão. As etiquetas existentes estão na página do pacote, `https://github.com/sergiogaiotto/RaPA/pkgs/container/rapa-vps`.
+
+Na primeira publicação, confira nessa página que o pacote é público. Se estiver privado: **Package settings** → **Change visibility** → **Public**. Uma imagem privada a VPS não consegue baixar.
+
+A reconstrução semanal para sozinha em dois casos: o GitHub desliga a agenda de um repositório público depois de 60 dias sem commits (religue em **Actions** → **imagem-vps** → **Enable workflow**), e um commit no `main` com o CI vermelho ou sem CI suspende as reconstruções até o próximo verde. A data da imagem que a VPS tem:
+
+```bash
+docker image inspect --format '{{.Created}}' ghcr.io/sergiogaiotto/rapa-vps:main
+```
 
 ## Requisitos
 
@@ -33,14 +41,14 @@ Na primeira publicação, confira em `https://github.com/sergiogaiotto/RaPA/pkgs
 | Variável | O que é |
 | --- | --- |
 | `RAPA_DOMINIO` | Outro nome DNS para o endereço público, sem `https://` e sem barra (padrão: o hostname da VPS). Pode ser definida depois da primeira subida. |
-| `RAPA_VERSAO` | Etiqueta da imagem (padrão `main`; `sha-<commit>` fixa uma versão ou volta para uma anterior). |
+| `RAPA_VERSAO` | Etiqueta da imagem (padrão `main`; uma `sha-<commit>-<AAAAMMDD>` fixa uma versão; veja "Atualizar" antes de voltar para uma anterior). |
 | `RAPA_CONCORRENCIA` | Execuções de robôs ao mesmo tempo (padrão 2). |
 | `RAPA_SESSOES_POR_EMPRESA`, `RAPA_SESSOES_MAX` | Gravações abertas ao mesmo tempo por empresa (padrão 1) e no total (padrão 2). |
 | `RAPA_DOCS_API` | `1` liga o Swagger em `/v1/docs` (padrão 0). |
 
 As senhas internas (banco, papéis, dono das tabelas, segredo do cliente OIDC, chave dos webhooks e o `admin` do Keycloak) são sorteadas na primeira subida e ficam nos volumes `segredos_banco`, `segredos_dono`, `segredos_rapa` e `segredos_keycloak`. Não apague esses volumes sem apagar também o volume `banco`: as senhas do banco e do Keycloak nasceram deles.
 
-O endereço público é decidido de novo a cada subida. Se você usa `RAPA_DOMINIO`, ela tem de estar em todas as subidas (no painel da Hostinger, fica guardada no `.env` do projeto); sem ela, o endereço volta a ser o hostname.
+O endereço público é decidido de novo a cada subida. Se você usa `RAPA_DOMINIO`, ela tem de estar em todas as subidas (no painel da Hostinger, fica guardada no `.env` do projeto); sem ela, o endereço volta a ser o hostname. Trocar `RAPA_DOMINIO` reinicia sozinho quem lê o endereço; trocar o hostname da VPS, não: depois de implantar de novo, rode `docker compose restart rapa keycloak caddy` na pasta do projeto (o log do `preparar` avisa).
 
 ## 1. Publicar pelo Gerenciador Docker da Hostinger
 
@@ -152,7 +160,7 @@ Os tokens da REST (`/v1`) e do MCP (`/mcp`) são os do Keycloak, com a audiênci
 
 ## Atualizar
 
-Cada CI verde no `main` publica uma imagem nova com a etiqueta `main`, e toda segunda-feira sai uma com as correções de segurança do Debian e do Chromium. Atualize pelo menos uma vez por semana. Na Hostinger, use **Atualizar** no projeto (baixa as imagens de novo e recria os contêineres). Pelo console, na pasta do projeto (na Hostinger, `/docker/<projeto>`):
+Cada CI verde no `main` publica uma imagem nova com a etiqueta `main`, e toda segunda-feira sai uma com as correções de segurança do Debian e do Chromium. Atualize pelo menos uma vez por semana, sempre depois de um dump do banco (seção "Backup"): é o que permite voltar atrás. Na Hostinger, use **Atualizar** no projeto (baixa as imagens de novo e recria os contêineres). Pelo console, na pasta do projeto (na Hostinger, `/docker/<projeto>`):
 
 ```bash
 docker compose pull
@@ -168,20 +176,72 @@ As imagens antigas ficam no disco; apague as que não são mais usadas:
 docker image prune -f
 ```
 
-A migração do banco roda sozinha antes de o RaPA subir. Para voltar a uma versão anterior, defina `RAPA_VERSAO=sha-<commit>` e implante de novo. O painel guarda o compose importado: se o próprio `docker-compose.yml` mudar, cole o novo no editor do projeto e use **Salvar e implantar**.
+A migração do banco roda sozinha antes de o RaPA subir. O painel guarda o compose importado: se o próprio `docker-compose.yml` mudar, cole o novo no editor do projeto e use **Salvar e implantar**.
+
+Para voltar a uma versão anterior, defina `RAPA_VERSAO=sha-<commit>-<AAAAMMDD>` e implante de novo. Voltar a imagem não volta o banco: se a versão nova aplicou uma migração (`src/rapa/control/migrations/versions`), a `migracao` da anterior sai com `Can't locate revision` e o RaPA fica parado. Nesse caso, restaure o dump feito antes da atualização (seção "Restaurar") com a etiqueta anterior.
 
 ## Backup
 
-O que importa está nos volumes: o banco (`banco`), os artefatos das execuções (`dados`) e as senhas internas (`segredos_banco`, `segredos_dono`, `segredos_rapa` e `segredos_keycloak`). As cópias levam senhas e dados de todas as empresas: saem legíveis só pelo dono do arquivo e devem ir para fora da VPS. Um dump completo (RaPA e Keycloak):
+O que importa está nos volumes: o banco (`banco`), os artefatos das execuções (`dados`) e as senhas internas (`segredos_banco`, `segredos_dono`, `segredos_rapa` e `segredos_keycloak`). As cópias levam senhas e dados de todas as empresas: saem legíveis só por quem rodou o comando e devem ir para fora da VPS. Rode os três na mesma pasta (troque `rapa_rpa` pelo nome do projeto; `docker volume ls` mostra os volumes). Um dump completo (RaPA e Keycloak):
 
 ```bash
 (umask 077; docker exec rapa-banco pg_dumpall -U postgres | gzip > rapa-$(date +%F).sql.gz)
 ```
 
-As senhas internas (troque `rapa_rpa` pelo nome do projeto; `docker volume ls` mostra os volumes):
+As senhas internas (com a imagem do PostgreSQL, que a VPS já tem):
 
 ```bash
-docker run --rm --user 0:0 --entrypoint sh -v rapa_rpa_segredos_banco:/s/banco:ro -v rapa_rpa_segredos_dono:/s/dono:ro -v rapa_rpa_segredos_rapa:/s/rapa:ro -v rapa_rpa_segredos_keycloak:/s/keycloak:ro -v "$PWD":/b ghcr.io/sergiogaiotto/rapa-vps:main -c "umask 077; tar czf /b/rapa-segredos-$(date +%F).tgz -C /s ."
+docker run --rm --entrypoint sh -e DONO="$(id -u):$(id -g)" -v rapa_rpa_segredos_banco:/s/banco:ro -v rapa_rpa_segredos_dono:/s/dono:ro -v rapa_rpa_segredos_rapa:/s/rapa:ro -v rapa_rpa_segredos_keycloak:/s/keycloak:ro -v "$PWD":/b postgres:18-alpine -c 'umask 077; f=/b/rapa-segredos-$(date +%F).tgz; tar czf "$f" -C /s . && chown "$DONO" "$f"'
+```
+
+Os artefatos:
+
+```bash
+docker run --rm --entrypoint sh -e DONO="$(id -u):$(id -g)" -v rapa_rpa_dados:/s:ro -v "$PWD":/b postgres:18-alpine -c 'umask 077; f=/b/rapa-dados-$(date +%F).tgz; tar czf "$f" -C /s . && chown "$DONO" "$f"'
+```
+
+### Restaurar
+
+Numa VPS nova, implante primeiro como no passo 1, com o mesmo nome de projeto e o mesmo `RAPA_DOMINIO` (na Hostinger, é isso que cria a pasta `/docker/<projeto>`). Ponha as três cópias na pasta do projeto e rode tudo dali (troque `AAAA-MM-DD` pela data delas e `rapa_rpa` pelo nome do projeto). Apague o que a subida criou (todos os volumes do projeto: numa VPS em uso, isso apaga os dados atuais):
+
+```bash
+docker compose down -v
+```
+
+Os volumes vazios, sem subir nada:
+
+```bash
+docker compose up --no-start
+```
+
+As senhas, antes de qualquer subida (senão o `preparar` sorteia outras):
+
+```bash
+docker run --rm --entrypoint sh -v rapa_rpa_segredos_banco:/s/banco -v rapa_rpa_segredos_dono:/s/dono -v rapa_rpa_segredos_rapa:/s/rapa -v rapa_rpa_segredos_keycloak:/s/keycloak -v "$PWD":/b:ro postgres:18-alpine -c 'tar xzf /b/rapa-segredos-AAAA-MM-DD.tgz -C /s'
+```
+
+Os artefatos:
+
+```bash
+docker run --rm --entrypoint sh -v rapa_rpa_dados:/s -v "$PWD":/b:ro postgres:18-alpine -c 'tar xzf /b/rapa-dados-AAAA-MM-DD.tgz -C /s'
+```
+
+Só o banco (o `preparar` roda junto e mantém as senhas restauradas), esperando ele ficar pronto:
+
+```bash
+docker compose up -d --wait banco
+```
+
+O dump. O erro `role "postgres" already exists` é esperado:
+
+```bash
+gunzip -c rapa-AAAA-MM-DD.sql.gz | docker exec -i rapa-banco psql -q -o /dev/null -U postgres -d postgres
+```
+
+O resto:
+
+```bash
+docker compose up -d
 ```
 
 ## O que muda em relação ao Kubernetes
@@ -204,7 +264,10 @@ O hub de LLM também fica desligado: a revisão da gravação e o conserto mostr
 
   Se ele disser que o `preparar` ou a `migracao` não terminou com sucesso, o motivo está no log do contêiner: `docker logs rapa_rpa-preparar-1` ou `docker logs rapa_rpa-migracao-1`. As outras causas conhecidas: o link `github.com/.../blob/...` em vez do arquivo cru; a imagem `rapa-vps` ainda não publicada ou privada (`denied`, `unauthorized` ou `manifest unknown` no log); um compose com mais de 8192 caracteres, variáveis obrigatórias, `name:` no topo ou `build:` (o deste repositório não tem nada disso); um projeto anterior com o mesmo nome em estado quebrado (apague e recrie).
 - **"Too small: expected string to have >=3 characters"** no nome do projeto: o nome precisa de pelo menos 3 caracteres.
-- **`preparar` sai com "ERRO: endereço público inválido"**: o hostname da VPS não é um nome DNS completo. Defina `RAPA_DOMINIO` e implante de novo.
+- **`preparar` sai com "ERRO: endereço público inválido"**: o hostname da VPS não é um nome DNS completo, ou o `RAPA_DOMINIO` não é um (um IP não serve). Defina um `RAPA_DOMINIO` válido e implante de novo.
+- **O site todo fora do ar depois de uma implantação que falhou**: quando o `preparar` ou a `migracao` falha, `rapa`, `keycloak` e `caddy` ficam parados, também depois de reiniciar a VPS, até a próxima implantação que der certo. O log de quem falhou diz o motivo; corrija (o `RAPA_DOMINIO`, ou o `RAPA_VERSAO` de volta à etiqueta de antes) e implante de novo.
+- **`migracao` sai com `Can't locate revision`**: a imagem é mais antiga que o banco (voltou o `RAPA_VERSAO` depois de uma migração). Volte à etiqueta de antes ou restaure o dump de antes da atualização (seção "Restaurar").
+- **O log do `preparar` diz "AVISO: o endereço público mudou"**: o hostname da VPS mudou e não há `RAPA_DOMINIO`. Rode `docker compose restart rapa keycloak caddy` na pasta do projeto.
 - **O site não abre ou o certificado falha**: o DNS ainda não aponta para a VPS, ou outra coisa ocupa as portas 80 e 443. `docker logs <contêiner do caddy>` mostra o motivo.
 - **"Sua conta não tem acesso ao RaPA"** depois do login: a pessoa não é membro da organização (passo 3.3), ou a empresa não foi criada no RaPA com `--organizacao` igual ao alias (passo 4), ou foi criada há menos de 60 segundos. Pela REST, o mesmo caso responde "o token não informa a empresa do usuário" quando falta a organização.
 - **"O provedor de identidade não confirmou o login"**: o RaPA não alcançou o Keycloak pelo endereço público (certificado ainda não emitido, ou o Keycloak ainda subindo). Veja `docker logs rapa-keycloak` e o log do Caddy.

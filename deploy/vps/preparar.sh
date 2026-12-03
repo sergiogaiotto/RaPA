@@ -49,6 +49,12 @@ if ! printf '%s' "$dominio" |
   echo "Defina RAPA_DOMINIO com o nome DNS que aponta para esta VPS e suba de novo." >&2
   exit 1
 fi
+anterior=$(cat /publico/dominio 2>/dev/null || true)
+if [ -n "$anterior" ] && [ "$anterior" != "$dominio" ]; then
+  echo "AVISO: o endereço público mudou de $anterior para $dominio. Se rapa, keycloak e caddy" \
+    "não reiniciarem nesta implantação, rode na pasta do projeto:" \
+    "docker compose restart rapa keycloak caddy"
+fi
 printf '%s\n' "$dominio" > /publico/dominio
 chmod 0755 /publico /importacao
 chmod 0444 /publico/dominio

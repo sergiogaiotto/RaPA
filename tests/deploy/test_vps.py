@@ -227,6 +227,26 @@ def test_so_imagens_prontas() -> None:
     }
 
 
+def _passo(nome: str) -> dict[str, Any]:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    [job] = workflow["jobs"].values()
+    [passo] = [p for p in job["steps"] if p.get("name") == nome]
+    return passo
+
+
+def _falsos(pasta: Path, comandos: Mapping[str, str]) -> dict[str, str]:
+    """Programas falsos no PATH: cada um anota os argumentos em ``chamadas`` e roda o corpo."""
+    bin_ = pasta / "bin"
+    bin_.mkdir()
+    for nome, corpo in comandos.items():
+        programa = bin_ / nome
+        programa.write_text(
+            f'#!/bin/sh\necho "{nome} $*" >> "{pasta}/chamadas"\n{corpo}\n', encoding="utf-8"
+        )
+        programa.chmod(0o755)
+    return {"PATH": f"{bin_}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
+
+
 def test_o_workflow_publica_a_imagem_que_o_compose_baixa() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     # O "on:" vira True no YAML 1.1 do PyYAML.
@@ -251,22 +271,115 @@ def test_o_workflow_publica_a_imagem_que_o_compose_baixa() -> None:
         "github.event.workflow_run.head_repository.full_name == github.repository",
     ):
         assert condicao in job["if"]
+    # A fila é do job, depois do if: um run pulado não tira a vez de uma publicação, e um ramo
+    # não espera o outro.
+    assert "concurrency" not in workflow
+    assert job["concurrency"] == {
+        "group": "imagem-vps-${{ github.ref_name }}",
+        "cancel-in-progress": False,
+    }
     assert job["env"]["REVISAO"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
     assert job["steps"][0]["with"]["ref"] == "${{ env.REVISAO }}"
-    # A agenda semanal (as correções do Chromium) só publica o que o CI aprovou.
-    [conferencia] = [p for p in job["steps"] if "actions/workflows/ci.yml/runs" in p.get("run", "")]
-    assert conferencia["if"] == "github.event_name == 'schedule'"
-    assert "status=success" in conferencia["run"] and "exit 1" in conferencia["run"]
+    # Nenhuma action de terceiro recebe o token que escreve na imagem que toda VPS baixa.
+    assert [p["uses"] for p in job["steps"] if "uses" in p] == ["actions/checkout@v4"]
     comandos = "\n".join(passo.get("run", "") for passo in job["steps"])
     assert "${{" not in comandos
-    assert 'imagem="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/rapa-vps"' in comandos
-    assert "--target controle" in comandos
-    assert "--build-arg BASE=rapa-controle" in comandos
-    assert '-t "$imagem:$etiqueta"' in comandos
-    # A conferência da imagem roda antes de publicar.
-    assert comandos.index("docker run") < comandos.index("docker push")
+    assert "--password-stdin" in comandos
+    # As duas imagens no construtor padrão (o que enxerga a primeira como base da segunda), e a
+    # conferência de deploy/ci/testar-vps.sh antes de publicar, a mesma do CI.
+    construir = _passo("Construir e conferir")["run"]
+    assert "--target controle" in construir and "-t rapa-controle " in construir
+    assert construir.count("--builder default") == 2
+    assert "--build-arg BASE=rapa-controle -t rapa-vps deploy/vps" in construir
+    assert construir.rstrip().endswith("deploy/ci/testar-vps.sh rapa-vps")
+    [imagens] = [j for j in ci["jobs"].values() if "testar-vps.sh" in str(j)]
+    passos_ci = "\n".join(p.get("run", "") for p in imagens["steps"])
+    assert "--builder default --build-arg BASE=rapa-controle:ci -t rapa-vps:ci deploy/vps" in (
+        passos_ci
+    )
+    assert "deploy/ci/testar-vps.sh rapa-vps:ci" in passos_ci
     assert IMAGEM.startswith("ghcr.io/sergiogaiotto/rapa-vps:")
     assert _instrucao("FROM") == "${BASE}"
+
+
+@pytest.mark.parametrize(
+    ("evento", "ramo", "verdes", "filtro"),
+    [
+        ("schedule", "main", "1", "head_sha=abc&status=success&event=push&branch=main&"),
+        ("workflow_dispatch", "outro", "1", "head_sha=abc&status=success&per_page"),
+        ("schedule", "main", "0", None),
+    ],
+)
+def test_fora_do_workflow_run_so_publica_o_que_o_ci_aprovou(
+    tmp_path: Path, evento: str, ramo: str, verdes: str, filtro: str | None
+) -> None:
+    passo = _passo("Conferir que o CI deste commit passou")
+    assert passo["if"] == "github.event_name != 'workflow_run'"
+    env = _falsos(tmp_path, {"gh": f"echo {verdes}"})
+    env |= {"REVISAO": "abc", "GITHUB_REF_NAME": ramo, "GITHUB_REPOSITORY": "dono/RaPA"}
+    saida = subprocess.run(  # noqa: S603 - o passo do workflow do repositório, com gh falso
+        ["bash", "-c", passo["run"]],  # noqa: S607
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    chamada = (tmp_path / "chamadas").read_text(encoding="utf-8")
+    assert "repos/dono/RaPA/actions/workflows/ci.yml/runs?" in chamada
+    if filtro is None:
+        assert saida.returncode == 1
+        assert "::error::" in saida.stdout
+    else:
+        assert saida.returncode == 0, saida.stderr
+        assert filtro in chamada
+        assert ("event=push" in chamada) == (ramo == "main")
+
+
+@pytest.mark.parametrize("na_ponta", [True, False])
+def test_so_a_ponta_do_ramo_move_a_etiqueta_dele(tmp_path: Path, na_ponta: bool) -> None:
+    revisao = "0a6ce47" + "1" * 33
+    ponta = revisao if na_ponta else "f" * 40
+    env = _falsos(
+        tmp_path,
+        {
+            "git": f'printf "{ponta}\\trefs/heads/main\\n"',
+            "date": "echo 20261203",
+            "docker": 'if [ "$1" = login ]; then cat >> "$(dirname "$0")/../token"; fi',
+        },
+    )
+    resumo = tmp_path / "resumo"
+    env |= {
+        "REVISAO": revisao,
+        "GITHUB_REF_NAME": "main",
+        "GITHUB_REPOSITORY_OWNER": "SergioGaiotto",
+        "GITHUB_ACTOR": "robo",
+        "GH_TOKEN": "segredo",
+        "GITHUB_STEP_SUMMARY": str(resumo),
+    }
+    saida = subprocess.run(  # noqa: S603 - o passo do workflow do repositório, com docker falso
+        ["bash", "-c", _passo("Publicar")["run"]],  # noqa: S607
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert saida.returncode == 0, saida.stderr
+    chamadas = (tmp_path / "chamadas").read_text(encoding="utf-8").splitlines()
+    imagem = "ghcr.io/sergiogaiotto/rapa-vps"
+    publicadas = [c.removeprefix("docker push ") for c in chamadas if c.startswith("docker push")]
+    fixa = f"{imagem}:sha-0a6ce47-20261203"
+    assert publicadas == ([fixa, f"{imagem}:main"] if na_ponta else [fixa])
+    assert f"docker tag rapa-vps {fixa}" in chamadas
+    assert ("::warning::" in saida.stdout) != na_ponta
+    # O token entra pela entrada padrão, nunca na linha de comando.
+    assert "docker login ghcr.io -u robo --password-stdin" in chamadas
+    assert (tmp_path / "token").read_text(encoding="utf-8").strip() == "segredo"
+    assert all("segredo" not in c for c in chamadas)
+    assert chamadas.index("docker login ghcr.io -u robo --password-stdin") < chamadas.index(
+        f"docker push {fixa}"
+    )
+    assert chamadas[-1] == "docker logout ghcr.io"
+    assert resumo.read_text(encoding="utf-8").count("Publicada:") == len(publicadas)
 
 
 def test_a_imagem_leva_todo_arquivo_que_alguem_usa() -> None:
@@ -279,6 +392,12 @@ def test_a_imagem_leva_todo_arquivo_que_alguem_usa() -> None:
         usados |= set(_ETC_RAPA.findall(_arquivo(nome)))
     assert usados <= set(copiados)
     assert json.loads(_instrucao("ENTRYPOINT"))[:2] == ["/bin/sh", "/etc/rapa/ambiente.sh"]
+    # Root só para atualizar os pacotes do Debian: quem não pede user: no compose (a migracao)
+    # roda como o 10001 da imagem de controle.
+    usuarios = [linha.split(maxsplit=1)[1] for linha in _dockerfile() if linha.startswith("USER ")]
+    assert usuarios[-1] == "10001:10001"
+    assert "user" not in _servico("migracao")
+    assert "apt-get -y upgrade" in DOCKERFILE.read_text(encoding="utf-8")
     for nome in copiados:
         if nome.endswith(".sh"):
             subprocess.run(  # noqa: S603 - só a sintaxe
@@ -390,6 +509,27 @@ def test_preparar_decide_o_endereco(
     else:
         assert saida.returncode == 0, saida.stderr
         assert saida.stdout.strip() == esperado
+
+
+@pytest.mark.parametrize(("anterior", "avisa"), [("", False), (DOMINIO, False), ("x.test", True)])
+def test_preparar_avisa_quando_o_endereco_muda(tmp_path: Path, anterior: str, avisa: bool) -> None:
+    script = _arquivo("preparar.sh")
+    trecho = script[script.index("# O endereço público") : script.index("> /publico/dominio")]
+    gravado = tmp_path / "dominio"
+    if anterior:
+        gravado.write_text(anterior + "\n", encoding="utf-8")
+    trecho = trecho.replace("/publico/dominio", str(gravado))
+    saida = subprocess.run(  # noqa: S603 - um trecho do preparar.sh do repositório
+        ["sh", "-c", "set -eu\n" + trecho + "\n"],  # noqa: S607
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "RAPA_DOMINIO": DOMINIO},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert saida.returncode == 0, saida.stderr
+    assert ("AVISO" in saida.stdout) == avisa
+    if avisa:
+        assert "docker compose restart rapa keycloak caddy" in saida.stdout
 
 
 def test_toda_variavel_do_rapa_existe_no_codigo(tmp_path: Path) -> None:

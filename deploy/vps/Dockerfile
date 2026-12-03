@@ -5,6 +5,7 @@
 #
 #   docker build -f deploy/docker/Dockerfile --target controle -t rapa-controle .
 #   docker build --build-arg BASE=rapa-controle -t ghcr.io/sergiogaiotto/rapa-vps:main deploy/vps
+#   deploy/ci/testar-vps.sh ghcr.io/sergiogaiotto/rapa-vps:main
 #
 # O usuário continua o 10001 da imagem de controle. Os serviços que precisam de root (preparar,
 # e rapa só para o /etc/hosts) o pedem no compose; o ambiente.sh desce para o 10001 antes de
@@ -14,6 +15,16 @@ ARG BASE=rapa-controle
 FROM ${BASE}
 LABEL org.opencontainers.image.title="rapa-vps" \
       org.opencontainers.image.description="RaPA numa VPS só, com Docker Compose (deploy/vps)"
+# As correções do Debian do dia, também nos pacotes que já vêm na base (a publicação semanal
+# reconstrói a imagem por isso). ATUALIZAR_DEBIAN=0 só para construir sem rede.
+ARG ATUALIZAR_DEBIAN=1
+USER 0:0
+RUN if [ "$ATUALIZAR_DEBIAN" = 1 ]; then \
+      apt-get update \
+      && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+USER 10001:10001
 COPY preparar.sh ambiente.sh migrar.sh preparar_banco.py Caddyfile realm-rapa.json /etc/rapa/
 # Uma máquina só: execuções e gravações num Chromium local (sem o sandbox do Chromium, que o
 # seccomp padrão do Docker recusa), sem OpenBao, artefatos no volume /dados e sem métricas.

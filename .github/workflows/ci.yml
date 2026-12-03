@@ -159,6 +159,12 @@ jobs:
         run: deploy/ci/testar-controle.sh rapa-controle:ci
       - name: Imagem do executor (o worker contra o portal de teste)
         run: deploy/ci/testar-executor.sh rapa-executor:ci rapa-controle:ci
+      # A imagem da VPS (só construída e conferida; quem publica é o imagem-vps.yml). O
+      # construtor padrão enxerga a rapa-controle:ci carregada; o do buildx, não.
+      - name: Imagem da VPS (Chromium como no serviço, arquivos e scripts)
+        run: |
+          docker build --builder default --build-arg BASE=rapa-controle:ci -t rapa-vps:ci deploy/vps
+          deploy/ci/testar-vps.sh rapa-vps:ci
       - name: Trivy na imagem de controle (informativo)
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0, fixada pelo commit

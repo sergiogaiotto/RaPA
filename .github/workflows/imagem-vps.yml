@@ -1,12 +1,13 @@
 # Publica a imagem da VPS (deploy/vps/Dockerfile, sobre a imagem de controle) no GitHub
-# Container Registry: ghcr.io/<dono>/rapa-vps:<ramo> e :sha-<commit>. É a imagem que o
-# docker-compose.yml da raiz baixa (RAPA_VERSAO escolhe a etiqueta; o padrão é main).
+# Container Registry, ghcr.io/<dono>/rapa-vps, com duas etiquetas:
+# - <ramo> (main): a que o docker-compose.yml da raiz baixa; só a ponta do ramo a move;
+# - sha-<7 caracteres do commit>-<AAAAMMDD>: fixa, para RAPA_VERSAO travar ou voltar de versão.
 #
 # Quando publica:
 # - depois de cada CI verde de um push ao main (o commit que o CI testou);
-# - toda segunda-feira, para o Chromium e o Debian da imagem receberem as correções de
-#   segurança (o Chromium roda sem o sandbox dele na VPS), só se o CI do commit passou;
-# - à mão (Actions → imagem-vps → Run workflow), no ramo escolhido.
+# - toda segunda-feira, para o Debian e o Chromium da imagem receberem as correções de
+#   segurança (o Chromium roda sem o sandbox dele na VPS), se o CI do commit passou;
+# - à mão (Actions → imagem-vps → Run workflow), se o CI do commit passou.
 #
 # Separado do ci.yml de propósito: lá as imagens são só construídas e testadas, nunca
 # publicadas. Este é o único lugar com permissão de escrever no registro.
@@ -26,10 +27,6 @@ permissions:
   contents: read
   packages: write
 
-concurrency:
-  group: imagem-vps
-  cancel-in-progress: false
-
 jobs:
   publicar:
     name: Publicar a imagem da VPS
@@ -40,6 +37,10 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
+    # No job (depois do if): um run pulado não entra na fila nem tira a vez de outro.
+    concurrency:
+      group: imagem-vps-${{ github.ref_name }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -49,46 +50,51 @@ jobs:
         with:
           ref: ${{ env.REVISAO }}
       - name: Conferir que o CI deste commit passou
-        if: github.event_name == 'schedule'
+        if: github.event_name != 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          verdes=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$REVISAO&status=success&per_page=1" --jq .total_count)
+          filtro="head_sha=$REVISAO&status=success"
+          # No main, só o CI do push (não o de um pull request com o mesmo commit).
+          if [ "$GITHUB_REF_NAME" = main ]; then
+            filtro="$filtro&event=push&branch=main"
+          fi
+          verdes=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?$filtro&per_page=1" --jq .total_count)
           if [ "$verdes" -eq 0 ]; then
             echo "::error::O CI de $REVISAO não passou: nada publicado."
             exit 1
           fi
-      - name: Entrar no GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      # O construtor padrão do Docker (BuildKit) enxerga a imagem de controle recém-construída
-      # como base da segunda. --pull: a base e o Debian de hoje, com as correções.
-      - name: Construir, conferir e publicar
+      # O construtor padrão do Docker enxerga a imagem de controle recém-construída como base
+      # da segunda. --pull: a base do dia; o Dockerfile da VPS atualiza os pacotes do Debian.
+      - name: Construir e conferir
         env:
           FONTE: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
-          imagem="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/rapa-vps"
-          etiqueta="${GITHUB_REF_NAME//\//-}"
-          docker build --pull --no-cache -f deploy/docker/Dockerfile --target controle \
+          docker build --builder default --pull -f deploy/docker/Dockerfile --target controle \
             --build-arg REVISAO="$REVISAO" --build-arg FONTE="$FONTE" -t rapa-controle .
-          docker build --build-arg BASE=rapa-controle \
-            --label org.opencontainers.image.source="$FONTE" \
-            --label org.opencontainers.image.revision="$REVISAO" \
-            -t "$imagem:$etiqueta" -t "$imagem:sha-${REVISAO::7}" deploy/vps
-          docker run --rm --user 0:0 --entrypoint /bin/sh "$imagem:$etiqueta" -c '
-            set -eu
-            for f in preparar.sh ambiente.sh migrar.sh preparar_banco.py Caddyfile realm-rapa.json; do
-              test -s "/etc/rapa/$f"
-            done
-            sh -n /etc/rapa/preparar.sh && sh -n /etc/rapa/ambiente.sh && sh -n /etc/rapa/migrar.sh
-            python -m json.tool /etc/rapa/realm-rapa.json > /dev/null
-            for c in setpriv tini chromium; do command -v "$c" > /dev/null; done
-            test "$(setpriv --reuid=10001 --regid=10001 --clear-groups -- id -u)" = 10001
-            python -c "import psycopg, rapa.server, rapa.control.db.migrate, rapa.control.admin"'
-          docker push --all-tags "$imagem"
-          echo "Publicada: $imagem:$etiqueta (sha-${REVISAO::7})" >> "$GITHUB_STEP_SUMMARY"
+          docker build --builder default --build-arg BASE=rapa-controle -t rapa-vps deploy/vps
+          deploy/ci/testar-vps.sh rapa-vps
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          imagem="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/rapa-vps"
+          ramo="${GITHUB_REF_NAME//\//-}"
+          etiquetas=("sha-${REVISAO::7}-$(date -u +%Y%m%d)")
+          # Só a ponta do ramo move a etiqueta dele: um run antigo re-rodado não a faz voltar.
+          ponta=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+          if [ "$ponta" = "$REVISAO" ]; then
+            etiquetas+=("$ramo")
+          else
+            echo "::warning::$REVISAO não é mais a ponta de $GITHUB_REF_NAME ($ponta): $ramo fica onde está."
+          fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for etiqueta in "${etiquetas[@]}"; do
+            docker tag rapa-vps "$imagem:$etiqueta"
+            docker push "$imagem:$etiqueta"
+            echo "Publicada: $imagem:$etiqueta" >> "$GITHUB_STEP_SUMMARY"
+          done
+          docker logout ghcr.io

@@ -2,8 +2,8 @@
 # deste compose). Sobe sem nenhuma variável: o endereço público é o hostname da VPS e as senhas
 # são sorteadas na primeira subida. Com RAPA_PORTA_HTTP, http:// nessa porta, sem HTTPS. Imagens prontas (ghcr.io/sergiogaiotto/rapa-vps, publicada
 # pelo GitHub Actions), sem build na VPS. Sem "name:": o projeto é o nome dado no painel.
-# Pede o Docker Compose 2.20 ou mais novo. Variáveis opcionais e passo a passo:
-# deploy/vps/README.md.
+# Pede o Docker Compose 2.20 ou mais novo (2.24 com RAPA_PORTA_HTTP). Variáveis opcionais e
+# passo a passo: deploy/vps/README.md.
 
 services:
   preparar:
@@ -104,7 +104,8 @@ services:
     command:
       - >-
         read -r dominio < /publico/dominio && endereco="https://$$dominio" &&
-        { [ ! -s /publico/endereco ] || read -r endereco < /publico/endereco; } &&
+        { [ ! -s /publico/endereco ] || [ /publico/dominio -nt /publico/endereco ] ||
+        read -r endereco < /publico/endereco; } &&
         export KC_HOSTNAME="$$endereco/sso"
         KC_DB_PASSWORD="$$(< /segredos/keycloak)"
         KC_BOOTSTRAP_ADMIN_PASSWORD="$$(< /segredos/admin)"
@@ -139,11 +140,13 @@ services:
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
     # O site do Caddyfile: https://nome, ou http://nome:porta com RAPA_PORTA_HTTP (que então
-    # é a única porta publicada: 80 e 443 ficam para outro proxy da VPS).
+    # é a única porta publicada: 80 e 443 ficam para outro proxy da VPS). Um endereco mais
+    # velho que o dominio é de antes de uma volta de RAPA_VERSAO: vale o nome.
     command:
       - >-
         read -r RAPA_DOMINIO < /publico/dominio &&
-        { [ ! -s /publico/endereco ] || read -r RAPA_DOMINIO < /publico/endereco; } &&
+        { [ ! -s /publico/endereco ] || [ /publico/dominio -nt /publico/endereco ] ||
+        read -r RAPA_DOMINIO < /publico/endereco; } &&
         export RAPA_DOMINIO && exec caddy run --config /publico/Caddyfile --adapter caddyfile
     ports:
       - "${RAPA_PORTA_HTTP:-80}:${RAPA_PORTA_HTTP:-80}"

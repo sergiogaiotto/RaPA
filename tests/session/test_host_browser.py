@@ -136,6 +136,10 @@ async def test_slow_viewer_gets_the_latest_frame_without_queueing(
                     pass
             page = host.page
             assert page is not None
+            # O hospedeiro abre o endereço inicial junto com o canal, então o primeiro quadro pode
+            # ser o da aba em branco: o script vai na página do portal já carregada, não num
+            # documento que a navegação ainda vai trocar (e destruir no meio do evaluate).
+            await page.wait_for_url(f"{portal_v1.base_url}/login", timeout=15_000)
             # Ninguém lê enquanto a página muda sem parar: o hospedeiro segue confirmando os
             # quadros ao navegador e guarda no máximo o mais novo, sem fila de imagens velhas.
             before = host.frames

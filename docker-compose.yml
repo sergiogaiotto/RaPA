@@ -1,6 +1,6 @@
 # RaPA numa VPS só, com HTTPS (Gerenciador Docker da Hostinger: Compose → URL do arquivo cru
 # deste compose). Sobe sem nenhuma variável: o endereço público é o hostname da VPS e as senhas
-# são sorteadas na primeira subida. Imagens prontas (ghcr.io/sergiogaiotto/rapa-vps, publicada
+# são sorteadas na primeira subida. Com RAPA_PORTA_HTTP, http:// nessa porta, sem HTTPS. Imagens prontas (ghcr.io/sergiogaiotto/rapa-vps, publicada
 # pelo GitHub Actions), sem build na VPS. Sem "name:": o projeto é o nome dado no painel.
 # Pede o Docker Compose 2.20 ou mais novo. Variáveis opcionais e passo a passo:
 # deploy/vps/README.md.
@@ -12,6 +12,7 @@ services:
     entrypoint: ["/bin/sh", "/etc/rapa/preparar.sh"]
     environment:
       RAPA_DOMINIO: ${RAPA_DOMINIO:-}
+      RAPA_PORTA_HTTP: ${RAPA_PORTA_HTTP:-}
     volumes:
       - segredos_banco:/segredos/banco
       - segredos_dono:/segredos/dono
@@ -102,8 +103,9 @@ services:
     entrypoint: ["/bin/bash", "-c"]
     command:
       - >-
-        read -r dominio < /publico/dominio &&
-        export KC_HOSTNAME="https://$$dominio/sso"
+        read -r dominio < /publico/dominio && endereco="https://$$dominio" &&
+        { [ ! -s /publico/endereco ] || read -r endereco < /publico/endereco; } &&
+        export KC_HOSTNAME="$$endereco/sso"
         KC_DB_PASSWORD="$$(< /segredos/keycloak)"
         KC_BOOTSTRAP_ADMIN_PASSWORD="$$(< /segredos/admin)"
         RAPA_OIDC_SEGREDO="$$(< /segredos/oidc)" &&
@@ -136,14 +138,17 @@ services:
     image: caddy:2
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
+    # O site do Caddyfile: https://nome, ou http://nome:porta com RAPA_PORTA_HTTP (que então
+    # é a única porta publicada: 80 e 443 ficam para outro proxy da VPS).
     command:
       - >-
-        read -r RAPA_DOMINIO < /publico/dominio && export RAPA_DOMINIO &&
-        exec caddy run --config /publico/Caddyfile --adapter caddyfile
+        read -r RAPA_DOMINIO < /publico/dominio &&
+        { [ ! -s /publico/endereco ] || read -r RAPA_DOMINIO < /publico/endereco; } &&
+        export RAPA_DOMINIO && exec caddy run --config /publico/Caddyfile --adapter caddyfile
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "${RAPA_PORTA_HTTP:-80}:${RAPA_PORTA_HTTP:-80}"
+      - "${RAPA_PORTA_HTTP:-443}:${RAPA_PORTA_HTTP:-443}"
+      - "${RAPA_PORTA_HTTP:-443}:${RAPA_PORTA_HTTP:-443}/udp"
     volumes:
       - publico:/publico:ro
       - caddy_dados:/data

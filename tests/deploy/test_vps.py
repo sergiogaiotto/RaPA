@@ -31,10 +31,12 @@ from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
 
+from rapa.control.auth import JwtSettings
 from rapa.control.backends import StorageKind, VaultKind
 from rapa.server import ServerSettings, _check_ports
 from tests.deploy.support import REPO
@@ -161,17 +163,24 @@ def _gerados() -> dict[str, set[str]]:
 
 
 def _roda_ambiente(
-    tmp_path: Path, comando: str, extra: Mapping[str, str] | None = None
+    tmp_path: Path,
+    comando: str,
+    extra: Mapping[str, str] | None = None,
+    endereco: str | None = None,
 ) -> tuple[str, Path]:
     """Executa o ``ambiente.sh`` de verdade com o ambiente do serviço ``rapa`` (o da imagem e o
-    do compose) e segredos e endereço de mentira."""
+    do compose) e segredos e endereço de mentira. Sem ``endereco``, só o nome, como gravava o
+    ``preparar`` de antes do ``RAPA_PORTA_HTTP``."""
     segredos, publico, dono = tmp_path / "segredos", tmp_path / "publico", tmp_path / "dono"
     for pasta in (segredos, publico, dono):
         pasta.mkdir()
     for nome in ("app", "despachante", "oidc", "webhooks"):
         (segredos / nome).write_text("ab" * 32 + "\n", encoding="utf-8")
     (dono / "dono").write_text("cd" * 32 + "\n", encoding="utf-8")
-    (publico / "dominio").write_text(f"{DOMINIO}\n", encoding="utf-8")
+    dominio = urlsplit(endereco).hostname if endereco else DOMINIO
+    (publico / "dominio").write_text(f"{dominio}\n", encoding="utf-8")
+    if endereco:
+        (publico / "endereco").write_text(f"{endereco}\n", encoding="utf-8")
     hosts = tmp_path / "hosts"
     hosts.write_text("127.0.0.1\tlocalhost\n", encoding="utf-8")
     script = tmp_path / "ambiente.sh"
@@ -201,8 +210,10 @@ def _roda_ambiente(
     return saida.stdout, hosts
 
 
-def _exportado(tmp_path: Path, extra: Mapping[str, str] | None = None) -> dict[str, str]:
-    saida, _ = _roda_ambiente(tmp_path, "env -0", extra)
+def _exportado(
+    tmp_path: Path, extra: Mapping[str, str] | None = None, endereco: str | None = None
+) -> dict[str, str]:
+    saida, _ = _roda_ambiente(tmp_path, "env -0", extra, endereco)
     return dict(linha.split("=", 1) for linha in saida.split("\0") if "=" in linha)
 
 
@@ -441,6 +452,48 @@ def test_o_servidor_aceita_o_ambiente_da_vps(tmp_path: Path) -> None:
     assert "http://127.0.0.1:8000/saude" in _instrucao("HEALTHCHECK")
 
 
+@pytest.mark.parametrize(
+    "endereco",
+    [f"https://{DOMINIO}", "http://vps.exemplo.com.br:8082", "http://203.0.113.7:8082"],
+)
+def test_o_servidor_aceita_o_endereco_gravado(tmp_path: Path, endereco: str) -> None:
+    settings = ServerSettings.from_env(_exportado(tmp_path, endereco=endereco))
+    assert settings.public_url == endereco
+    assert settings.jwt_issuer == f"{endereco}/sso/realms/rapa"
+    assert settings.oidc_redirect_uri == f"{endereco}/auth/oidc/retorno"
+    assert settings.jwt_audience is not None and settings.jwks_url is not None
+    # Sem HTTPS: o cookie sem Secure (o navegador não o guardaria) e as chaves direto do
+    # serviço keycloak, pela rede interna; com HTTPS, pelo endereço público.
+    sem_tls = endereco.startswith("http://")
+    assert settings.cookie_secure is not sem_tls
+    if sem_tls:
+        servico = _servico("keycloak")["environment"]["KC_HTTP_RELATIVE_PATH"]
+        chaves = f"http://keycloak:8080{servico}/realms/rapa/protocol/openid-connect/certs"
+        assert settings.jwks_url == chaves
+    else:
+        assert settings.jwks_url == f"{settings.jwt_issuer}/protocol/openid-connect/certs"
+    JwtSettings(
+        issuer=settings.jwt_issuer, audience=settings.jwt_audience, jwks_url=settings.jwks_url
+    )
+
+
+@pytest.mark.skipif(
+    os.geteuid() != 0 or shutil.which("setpriv") is None, reason="precisa de root e setpriv"
+)
+@pytest.mark.parametrize(
+    ("endereco", "nome"),
+    [("http://vps.exemplo.com.br:8082", "vps.exemplo.com.br"), ("http://203.0.113.7:8082", None)],
+)
+def test_com_porta_http_o_nome_vai_para_o_hosts_e_o_ip_nao(
+    tmp_path: Path, endereco: str, nome: str | None
+) -> None:
+    _, hosts = _roda_ambiente(tmp_path, "true", endereco=endereco)
+    linhas = hosts.read_text(encoding="utf-8").splitlines()
+    # Um nome cai no Caddy, na porta dele dentro da rede; um IP vai pela VPS.
+    esperado = f"{_ambiente('rapa')['CADDY_IP']} {nome}" if nome else "127.0.0.1\tlocalhost"
+    assert linhas[-1] == esperado
+
+
 @pytest.mark.skipif(
     os.geteuid() != 0 or shutil.which("setpriv") is None, reason="precisa de root e setpriv"
 )
@@ -511,25 +564,138 @@ def test_preparar_decide_o_endereco(
         assert saida.stdout.strip() == esperado
 
 
-@pytest.mark.parametrize(("anterior", "avisa"), [("", False), (DOMINIO, False), ("x.test", True)])
-def test_preparar_avisa_quando_o_endereco_muda(tmp_path: Path, anterior: str, avisa: bool) -> None:
+def _preparar_endereco(
+    tmp_path: Path, env: Mapping[str, str], gravados: Mapping[str, str] | None = None
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Roda o trecho do ``preparar.sh`` que decide e grava o endereço público, com o
+    ``/publico`` (e o que uma subida anterior gravou nele) numa pasta temporária."""
     script = _arquivo("preparar.sh")
-    trecho = script[script.index("# O endereço público") : script.index("> /publico/dominio")]
-    gravado = tmp_path / "dominio"
-    if anterior:
-        gravado.write_text(anterior + "\n", encoding="utf-8")
-    trecho = trecho.replace("/publico/dominio", str(gravado))
+    trecho = script[script.index("# O endereço público") : script.index("chmod 0755 /publico")]
+    publico = tmp_path / "publico"
+    publico.mkdir()
+    for nome, valor in (gravados or {}).items():
+        (publico / nome).write_text(valor + "\n", encoding="utf-8")
+    hostname = tmp_path / "hostname"
+    hostname.write_text("", encoding="utf-8")
+    trecho = trecho.replace("/publico/", f"{publico}/").replace("/host/hostname", str(hostname))
     saida = subprocess.run(  # noqa: S603 - um trecho do preparar.sh do repositório
-        ["sh", "-c", "set -eu\n" + trecho + "\n"],  # noqa: S607
-        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "RAPA_DOMINIO": DOMINIO},
+        ["sh", "-c", "set -eu\n" + trecho],  # noqa: S607
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **env},
         capture_output=True,
         text=True,
         timeout=30,
     )
+    return saida, publico
+
+
+@pytest.mark.parametrize(
+    ("dominio", "porta", "esperado"),
+    [
+        ("vps.exemplo.com.br", "8082", "http://vps.exemplo.com.br:8082"),
+        ("http://VPS.Exemplo.com.br:8082/", " 8082\n", "http://vps.exemplo.com.br:8082"),
+        ("203.0.113.7", "8082", "http://203.0.113.7:8082"),
+        ("vps.exemplo.com.br", "80", "http://vps.exemplo.com.br"),
+        ("http://vps.exemplo.com.br:80", "80", "http://vps.exemplo.com.br"),
+        ("vps.exemplo.com.br", "65535", "http://vps.exemplo.com.br:65535"),
+        ("vps.exemplo.com.br", "", "https://vps.exemplo.com.br"),
+        ("https://vps.exemplo.com.br:443/", "", "https://vps.exemplo.com.br"),
+        ("203.0.113.7", "", "endereço público inválido"),
+        ("256.0.113.7", "8082", "endereço público inválido"),
+        ("http://vps.exemplo.com.br:8082", "", "outro esquema"),
+        ("http://vps.exemplo.com.br", "", "outro esquema"),
+        ("vps.exemplo.com.br:8082", "", "outro esquema"),
+        ("https://vps.exemplo.com.br", "8082", "outro esquema"),
+        ("vps.exemplo.com.br:8083", "8082", "outro esquema"),
+        ("vps.exemplo.com.br", "443", "RAPA_PORTA_HTTP inválida"),
+        ("vps.exemplo.com.br", "65536", "RAPA_PORTA_HTTP inválida"),
+        ("vps.exemplo.com.br", "08082", "RAPA_PORTA_HTTP inválida"),
+        ("vps.exemplo.com.br", "8o82", "RAPA_PORTA_HTTP inválida"),
+    ],
+)
+def test_preparar_decide_o_esquema_e_a_porta(
+    tmp_path: Path, dominio: str, porta: str, esperado: str
+) -> None:
+    saida, publico = _preparar_endereco(
+        tmp_path, {"RAPA_DOMINIO": dominio, "RAPA_PORTA_HTTP": porta}
+    )
+    if esperado.startswith(("http://", "https://")):
+        assert saida.returncode == 0, saida.stderr
+        assert (publico / "endereco").read_text(encoding="utf-8") == f"{esperado}\n"
+        nome = urlsplit(esperado).hostname
+        assert (publico / "dominio").read_text(encoding="utf-8") == f"{nome}\n"
+    else:
+        assert saida.returncode == 1
+        assert esperado in saida.stderr
+        assert not (publico / "endereco").exists()
+
+
+@pytest.mark.parametrize(
+    ("gravados", "porta", "avisa"),
+    [
+        ({}, "", False),
+        # De um preparar de antes do RAPA_PORTA_HTTP: só o nome.
+        ({"dominio": DOMINIO}, "", False),
+        ({"dominio": "x.test"}, "", True),
+        ({"dominio": DOMINIO, "endereco": f"https://{DOMINIO}"}, "", False),
+        ({"dominio": DOMINIO, "endereco": f"https://{DOMINIO}"}, "8082", True),
+        ({"dominio": DOMINIO, "endereco": f"http://{DOMINIO}:8082"}, "8082", False),
+        ({"dominio": DOMINIO, "endereco": f"http://{DOMINIO}:8082"}, "8083", True),
+    ],
+)
+def test_preparar_avisa_quando_o_endereco_muda(
+    tmp_path: Path, gravados: dict[str, str], porta: str, avisa: bool
+) -> None:
+    env = {"RAPA_DOMINIO": DOMINIO, "RAPA_PORTA_HTTP": porta}
+    saida, publico = _preparar_endereco(tmp_path, env, gravados)
     assert saida.returncode == 0, saida.stderr
     assert ("AVISO" in saida.stdout) == avisa
     if avisa:
         assert "docker compose restart rapa keycloak caddy" in saida.stdout
+    assert (publico / "dominio").read_text(encoding="utf-8") == f"{DOMINIO}\n"
+
+
+@pytest.mark.parametrize(
+    ("porta", "publicadas"),
+    [("", {"80:80", "443:443", "443:443/udp"}), ("8082", {"8082:8082", "8082:8082/udp"})],
+)
+def test_com_porta_http_o_caddy_publica_so_ela(porta: str, publicadas: set[str]) -> None:
+    variaveis = {"RAPA_PORTA_HTTP": porta}
+    assert {_interpola(p, variaveis) for p in _servico("caddy")["ports"]} == publicadas
+    assert _ambiente("preparar")["RAPA_PORTA_HTTP"] == ""
+    assert _servico("preparar")["environment"]["RAPA_PORTA_HTTP"] == "${RAPA_PORTA_HTTP:-}"
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="precisa do docker compose")
+@pytest.mark.parametrize(
+    ("porta", "publicadas"),
+    [
+        ("", {("80", 80, "tcp"), ("443", 443, "tcp"), ("443", 443, "udp")}),
+        ("8082", {("8082", 8082, "tcp"), ("8082", 8082, "udp")}),
+    ],
+)
+def test_o_compose_publica_cada_porta_uma_vez(
+    tmp_path: Path, porta: str, publicadas: set[tuple[str, int, str]]
+) -> None:
+    """As duas linhas iguais (http e https numa porta só) viram uma: o Docker não tenta
+    publicar a mesma porta duas vezes."""
+    opcoes = ["-f", str(COMPOSE), "--project-directory", str(tmp_path), "-p", "teste"]
+    saida = subprocess.run(  # noqa: S603 - o docker do PATH com o compose do repositório
+        ["docker", "compose", *opcoes, "config", "--format", "json"],  # noqa: S607
+        env={
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(tmp_path),
+            "RAPA_PORTA_HTTP": porta,
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if saida.returncode != 0 and "compose" in saida.stderr and "not a docker" in saida.stderr:
+        pytest.skip("docker sem o plugin compose")
+    assert saida.returncode == 0, saida.stderr
+    portas = json.loads(saida.stdout)["services"]["caddy"]["ports"]
+    assert len(portas) == len(publicadas)
+    assert {(p["published"], p["target"], p["protocol"]) for p in portas} == publicadas
 
 
 def test_toda_variavel_do_rapa_existe_no_codigo(tmp_path: Path) -> None:
@@ -554,17 +720,31 @@ def test_keycloak_caddy_e_rapa_no_mesmo_endereco() -> None:
     keycloak = _ambiente("keycloak")
     comando_kc = _interpola(" ".join(_servico("keycloak")["command"]))
     assert keycloak["KC_HTTP_RELATIVE_PATH"] == "/sso"
-    assert 'KC_HOSTNAME="https://$dominio/sso"' in comando_kc
-    assert "read -r dominio < /publico/dominio" in comando_kc
+    # O endereço inteiro (https://nome ou http://nome:porta); com o /publico de um preparar
+    # de antes do RAPA_PORTA_HTTP, https:// e o nome.
+    assert 'export KC_HOSTNAME="$endereco/sso"' in comando_kc
+    assert 'read -r dominio < /publico/dominio && endereco="https://$dominio"' in comando_kc
+    assert "[ ! -s /publico/endereco ] || read -r endereco < /publico/endereco" in comando_kc
     comando_caddy = " ".join(_servico("caddy")["command"])
     assert "read -r RAPA_DOMINIO < /publico/dominio" in comando_caddy
+    assert "[ ! -s /publico/endereco ] || read -r RAPA_DOMINIO < /publico/endereco" in (
+        comando_caddy
+    )
     assert "--config /publico/Caddyfile" in comando_caddy
-    assert 'RAPA_JWT_ISSUER="https://$dominio/sso/realms/rapa"' in _arquivo("ambiente.sh")
+    ambiente = _arquivo("ambiente.sh")
+    assert 'endereco="https://$dominio"' in ambiente
+    assert 'if [ -s "$p/endereco" ]; then read -r endereco < "$p/endereco"; fi' in ambiente
+    assert 'RAPA_JWT_ISSUER="$endereco/sso/realms/rapa"' in ambiente
     caddyfile = _arquivo("Caddyfile")
     assert "{$RAPA_DOMINIO} {" in caddyfile.splitlines()
     assert "handle /sso/* {" in caddyfile
     assert "reverse_proxy keycloak:8080" in caddyfile
     assert "reverse_proxy rapa:8000" in caddyfile
+    # Só no http://, o Keycloak não recebe o IP de quem chama (a regra "HTTPS para quem vem
+    # de fora" dos realms recusaria o login).
+    sem_tls = caddyfile[caddyfile.index("@sso_sem_tls {") : caddyfile.index("handle /sso/* {")]
+    assert re.search(r"path /sso/\*\s+protocol http\s+\}", sem_tls)
+    assert re.search(r"reverse_proxy keycloak:8080 \{\s+header_up -X-Forwarded-For\s+\}", sem_tls)
     rapa = _ambiente("rapa")
     # Só o Caddy informa o IP e o esquema do cliente, e o nome público cai nele por dentro.
     ip = _servico("caddy")["networks"]["rapa"]["ipv4_address"]
@@ -600,10 +780,11 @@ def test_cada_arquivo_lido_esta_no_volume_montado() -> None:
             assert nome in gerados.get(volume, set()), f"{servico}: {volume} não tem {nome}"
             leituras.setdefault(servico, set()).add(f"{volume}/{nome}")
     assert leituras["banco"] == {"segredos_banco/postgres"}
-    assert leituras["caddy"] == {"publico/dominio", "publico/Caddyfile"}
+    assert leituras["caddy"] == {"publico/dominio", "publico/endereco", "publico/Caddyfile"}
     assert {"segredos_dono/dono", "segredos_banco/postgres"} <= leituras["migracao"]
     assert leituras["rapa"] == {
         "publico/dominio",
+        "publico/endereco",
         "segredos_rapa/app",
         "segredos_rapa/despachante",
         "segredos_rapa/oidc",
@@ -611,6 +792,7 @@ def test_cada_arquivo_lido_esta_no_volume_montado() -> None:
     }
     assert leituras["keycloak"] == {
         "publico/dominio",
+        "publico/endereco",
         "segredos_keycloak/admin",
         "segredos_keycloak/keycloak",
         "segredos_keycloak/oidc",

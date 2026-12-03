@@ -1,6 +1,6 @@
 # RaPA numa VPS (Docker Compose)
 
-O [`docker-compose.yml`](../../docker-compose.yml) da raiz do repositório sobe o RaPA inteiro numa máquina só, com HTTPS, sem nenhuma variável obrigatória e só com imagens prontas: nada é construído na VPS. Serve para o Gerenciador Docker da Hostinger (Compose a partir de URL) ou para qualquer VPS x86_64 (amd64) com Docker e o Docker Compose 2.20 ou mais novo.
+O [`docker-compose.yml`](../../docker-compose.yml) da raiz do repositório sobe o RaPA inteiro numa máquina só, com HTTPS (ou em `http://` numa porta, quando outro proxy já ocupa as portas 80 e 443), sem nenhuma variável obrigatória e só com imagens prontas: nada é construído na VPS. Serve para o Gerenciador Docker da Hostinger (Compose a partir de URL) ou para qualquer VPS x86_64 (amd64) com Docker e o Docker Compose 2.20 ou mais novo.
 
 | Serviço | O que faz |
 | --- | --- |
@@ -8,8 +8,8 @@ O [`docker-compose.yml`](../../docker-compose.yml) da raiz do repositório sobe 
 | `banco` (`rapa-banco`) | PostgreSQL 18 com os bancos `rapa` e `keycloak`. |
 | `migracao` | Cria ou acerta os papéis `rapa_owner`, `rapa_app`, `rapa_dispatcher` e `keycloak` e aplica as migrações do RaPA. Roda e sai. Também é por ele que rodam os comandos de administração que precisam do dono das tabelas (passo 4). |
 | `rapa` (`rapa`) | `python -m rapa.server`: interface, REST (`/v1`), MCP (`/mcp`) e despachante, com as execuções e as gravações num Chromium dentro do próprio contêiner. Roda como o usuário 10001, sem nenhuma capacidade, e não enxerga a senha do dono das tabelas. |
-| `keycloak` (`rapa-keycloak`) | Login e tokens, em `https://DOMINIO/sso` (console em `/sso/admin`). |
-| `caddy` | HTTPS automático (Let's Encrypt) nas portas 80 e 443. |
+| `keycloak` (`rapa-keycloak`) | Login e tokens, em `https://DOMINIO/sso` (console em `/sso/admin`; com `RAPA_PORTA_HTTP`, `http://DOMINIO:PORTA/sso`). |
+| `caddy` | HTTPS automático (Let's Encrypt) nas portas 80 e 443; com `RAPA_PORTA_HTTP`, `http://` só nessa porta. |
 
 ## A imagem
 
@@ -33,14 +33,15 @@ docker image inspect --format '{{.Created}}' ghcr.io/sergiogaiotto/rapa-vps:main
 
 - VPS x86_64 com Docker. Na Hostinger, o sistema com Docker (o Gerenciador Docker aparece no painel da VPS).
 - 4 GB de memória no mínimo (8 GB recomendados: Chromium, Keycloak e PostgreSQL juntos) e 20 GB de disco livres.
-- Portas 80 e 443 livres na VPS (nenhum outro proxy ou site ocupando). Uma instalação por VPS: os nomes dos contêineres e a rede interna (10.247.47.0/24) são fixos.
+- Portas 80 e 443 livres na VPS (nenhum outro proxy ou site ocupando). Se outro proxy (Traefik, Nginx) já as ocupa, o RaPA sobe sem HTTPS numa porta livre (seção "Numa porta, sem HTTPS"). Uma instalação por VPS: os nomes dos contêineres e a rede interna (10.247.47.0/24) são fixos.
 - Um nome DNS que aponte para o IP da VPS. Na Hostinger, o próprio hostname da VPS (`srvNNNNNN.hstgr.cloud`, na Visão geral) já serve e é o padrão. Para um subdomínio seu, crie o registro **A** (por exemplo `rapa.suaempresa.com.br`) e defina `RAPA_DOMINIO` (passo 1.6). Sem DNS, o Caddy não consegue o certificado e o login não funciona.
 
 ## Variáveis (todas opcionais)
 
 | Variável | O que é |
 | --- | --- |
-| `RAPA_DOMINIO` | Outro nome DNS para o endereço público, sem `https://` e sem barra (padrão: o hostname da VPS). Pode ser definida depois da primeira subida. |
+| `RAPA_DOMINIO` | Outro nome DNS para o endereço público, sem `https://` e sem barra (padrão: o hostname da VPS). Com `RAPA_PORTA_HTTP`, também pode ser o IP da VPS. Pode ser definida depois da primeira subida. |
+| `RAPA_PORTA_HTTP` | Uma porta (por exemplo `8082`) para o RaPA em `http://DOMINIO:PORTA`, sem HTTPS e sem usar as portas 80 e 443 (seção "Numa porta, sem HTTPS"). Vazia, o padrão: HTTPS nas portas 80 e 443. |
 | `RAPA_VERSAO` | Etiqueta da imagem (padrão `main`; uma `sha-<commit>-<AAAAMMDD>` fixa uma versão; veja "Atualizar" antes de voltar para uma anterior). |
 | `RAPA_CONCORRENCIA` | Execuções de robôs ao mesmo tempo (padrão 2). |
 | `RAPA_SESSOES_POR_EMPRESA`, `RAPA_SESSOES_MAX` | Gravações abertas ao mesmo tempo por empresa (padrão 1) e no total (padrão 2). |
@@ -48,7 +49,7 @@ docker image inspect --format '{{.Created}}' ghcr.io/sergiogaiotto/rapa-vps:main
 
 As senhas internas (banco, papéis, dono das tabelas, segredo do cliente OIDC, chave dos webhooks e o `admin` do Keycloak) são sorteadas na primeira subida e ficam nos volumes `segredos_banco`, `segredos_dono`, `segredos_rapa` e `segredos_keycloak`. Não apague esses volumes sem apagar também o volume `banco`: as senhas do banco e do Keycloak nasceram deles.
 
-O endereço público é decidido de novo a cada subida. Se você usa `RAPA_DOMINIO`, ela tem de estar em todas as subidas (no painel da Hostinger, fica guardada no `.env` do projeto); sem ela, o endereço volta a ser o hostname. Trocar `RAPA_DOMINIO` reinicia sozinho quem lê o endereço; trocar o hostname da VPS, não: depois de implantar de novo, rode `docker compose restart rapa keycloak caddy` na pasta do projeto (o log do `preparar` avisa).
+O endereço público é decidido de novo a cada subida. Se você usa `RAPA_DOMINIO` ou `RAPA_PORTA_HTTP`, elas têm de estar em todas as subidas (no painel da Hostinger, fica guardada no `.env` do projeto); sem ela, o endereço volta a ser o hostname. Trocar `RAPA_DOMINIO` ou `RAPA_PORTA_HTTP` reinicia sozinho quem lê o endereço; trocar o hostname da VPS, não: depois de implantar de novo, rode `docker compose restart rapa keycloak caddy` na pasta do projeto (o log do `preparar` avisa).
 
 ## 1. Publicar pelo Gerenciador Docker da Hostinger
 
@@ -64,6 +65,25 @@ O endereço público é decidido de novo a cada subida. Se você usa `RAPA_DOMIN
 4. **Nome do projeto**: de 3 a 64 caracteres, só letras minúsculas, números, `-` e `_`, começando por letra ou número (por exemplo `rapa_rpa`).
 5. **Implantar**. A primeira subida baixa as imagens e leva alguns minutos.
 6. Opcional, para um domínio seu (com o registro **A** já apontando para a VPS): abra o projeto → **Gerenciar** → **Variáveis de ambiente (.env)**, defina `RAPA_DOMINIO=rapa.suaempresa.com.br` e use **Salvar e implantar**. O `preparar` grava o endereço novo e o Compose reinicia `rapa`, `keycloak` e `caddy`; o realm não precisa de ajuste (os endereços do cliente são relativos ao domínio).
+
+### Numa porta, sem HTTPS
+
+Para uma VPS em que outro proxy (o Traefik ou o Nginx de outros projetos) já ocupa as portas 80 e 443, o RaPA atende em `http://` numa porta livre, sem certificado. Em **Gerenciar** → **Variáveis de ambiente (.env)** do projeto (ou no `.env` da pasta, fora da Hostinger):
+
+```
+RAPA_DOMINIO=vps.suaempresa.com.br
+RAPA_PORTA_HTTP=8082
+```
+
+O endereço passa a ser `http://vps.suaempresa.com.br:8082` (o log do `preparar` o mostra), e o `caddy` publica só a porta 8082. `RAPA_DOMINIO` é o nome que aponta para a VPS, ou o IP dela; sem ela, vale o hostname da VPS, se for um nome DNS completo. Se a VPS tem firewall (na Hostinger, **Segurança** → **Firewall** no painel da VPS), libere a porta. `RAPA_DOMINIO` leva só o nome: a porta vem de `RAPA_PORTA_HTTP`, que o Compose lê antes de tudo para publicar a porta.
+
+O que muda sem HTTPS:
+
+- Senhas, cookies de sessão, tokens e as telas das gravações passam abertos pela rede, de quem acessa até a VPS: qualquer ponto do caminho (Wi-Fi, provedor) pode lê-los e usar a sessão de outra pessoa. Com HTTPS, só com as portas 80 e 443 livres para o `caddy`.
+- Os cookies de sessão do RaPA e do Keycloak saem sem `Secure`: num `http://`, o navegador não guardaria um cookie com ele.
+- O Keycloak recebe o `caddy` como cliente, sem o IP de quem acessa: a regra dos realms "HTTPS para quem vem de fora" recusaria o login. Os eventos e as sessões do Keycloak mostram o IP do `caddy`.
+
+Para voltar ao HTTPS, apague `RAPA_PORTA_HTTP` (com as portas 80 e 443 livres) e implante de novo; o `preparar` avisa a troca de endereço, e o Compose reinicia `rapa`, `keycloak` e `caddy`.
 
 ### Fora da Hostinger
 
@@ -101,7 +121,7 @@ A senha do `admin` do Keycloak (sorteada na primeira subida):
 docker exec rapa-keycloak cat /segredos/admin
 ```
 
-Abra `https://DOMINIO/saude`: responde `{"estado":"ok",...}`. Os logs:
+Abra `https://DOMINIO/saude` (ou o endereço do log do `preparar`): responde `{"estado":"ok",...}`. Os logs:
 
 ```bash
 docker logs --tail 50 rapa
@@ -264,11 +284,15 @@ O hub de LLM também fica desligado: a revisão da gravação e o conserto mostr
 
   Se ele disser que o `preparar` ou a `migracao` não terminou com sucesso, o motivo está no log do contêiner: `docker logs rapa_rpa-preparar-1` ou `docker logs rapa_rpa-migracao-1`. As outras causas conhecidas: o link `github.com/.../blob/...` em vez do arquivo cru; a imagem `rapa-vps` ainda não publicada ou privada (`denied`, `unauthorized` ou `manifest unknown` no log); um compose com mais de 8192 caracteres, variáveis obrigatórias, `name:` no topo ou `build:` (o deste repositório não tem nada disso); um projeto anterior com o mesmo nome em estado quebrado (apague e recrie).
 - **"Too small: expected string to have >=3 characters"** no nome do projeto: o nome precisa de pelo menos 3 caracteres.
-- **`preparar` sai com "ERRO: endereço público inválido"**: o hostname da VPS não é um nome DNS completo, ou o `RAPA_DOMINIO` não é um (um IP não serve). Defina um `RAPA_DOMINIO` válido e implante de novo.
+- **`preparar` sai com "ERRO: endereço público inválido"**: o hostname da VPS não é um nome DNS completo, ou o `RAPA_DOMINIO` não é um (um IP só serve com `RAPA_PORTA_HTTP`). Defina um `RAPA_DOMINIO` válido e implante de novo.
+- **`preparar` sai com "ERRO: RAPA_DOMINIO (...) pede outro esquema ou outra porta"**: o `RAPA_DOMINIO` tem `http://` ou uma porta sem o `RAPA_PORTA_HTTP` igual, ou `https://` com ele. Deixe em `RAPA_DOMINIO` só o nome e ponha a porta em `RAPA_PORTA_HTTP` (seção "Numa porta, sem HTTPS").
+- **`preparar` sai com "ERRO: RAPA_PORTA_HTTP inválida"**: um número de 1 a 65535, sem zero à esquerda, fora o 443. Com letras, o próprio Compose recusa a porta antes de subir.
+- **"address already in use" ou "port is already allocated" no `caddy`**: outro processo ocupa a porta 80, a 443 ou a do `RAPA_PORTA_HTTP`. `ss -ltnp` mostra quem; libere as portas ou use outra em `RAPA_PORTA_HTTP`.
+- **"HTTPS necessário" ("HTTPS required") no login com `RAPA_PORTA_HTTP`**: a imagem é anterior ao `RAPA_PORTA_HTTP` (o Caddyfile vem dela). Atualize a imagem (seção "Atualizar").
 - **O site todo fora do ar depois de uma implantação que falhou**: quando o `preparar` ou a `migracao` falha, `rapa`, `keycloak` e `caddy` ficam parados, também depois de reiniciar a VPS, até a próxima implantação que der certo. O log de quem falhou diz o motivo; corrija (o `RAPA_DOMINIO`, ou o `RAPA_VERSAO` de volta à etiqueta de antes) e implante de novo.
 - **`migracao` sai com `Can't locate revision`**: a imagem é mais antiga que o banco (voltou o `RAPA_VERSAO` depois de uma migração). Volte à etiqueta de antes ou restaure o dump de antes da atualização (seção "Restaurar").
 - **O log do `preparar` diz "AVISO: o endereço público mudou"**: o hostname da VPS mudou e não há `RAPA_DOMINIO`. Rode `docker compose restart rapa keycloak caddy` na pasta do projeto.
-- **O site não abre ou o certificado falha**: o DNS ainda não aponta para a VPS, ou outra coisa ocupa as portas 80 e 443. `docker logs <contêiner do caddy>` mostra o motivo.
+- **O site não abre ou o certificado falha**: o DNS ainda não aponta para a VPS, ou outra coisa ocupa as portas 80 e 443 (com outro proxy nelas, veja "Numa porta, sem HTTPS"). `docker logs <contêiner do caddy>` mostra o motivo.
 - **"Sua conta não tem acesso ao RaPA"** depois do login: a pessoa não é membro da organização (passo 3.3), ou a empresa não foi criada no RaPA com `--organizacao` igual ao alias (passo 4), ou foi criada há menos de 60 segundos. Pela REST, o mesmo caso responde "o token não informa a empresa do usuário" quando falta a organização.
 - **"O provedor de identidade não confirmou o login"**: o RaPA não alcançou o Keycloak pelo endereço público (certificado ainda não emitido, ou o Keycloak ainda subindo). Veja `docker logs rapa-keycloak` e o log do Caddy.
 - **`migracao` sai com erro de senha do `postgres`**: os volumes de segredos foram apagados e o `banco` não. Restaure o backup dos segredos ou apague todos esses volumes (perde os dados).

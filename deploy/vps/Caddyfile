@@ -1,7 +1,19 @@
-# HTTPS automático para o endereço público (o preparar.sh copia este arquivo para o volume
-# publico; o Caddy lê RAPA_DOMINIO de /publico/dominio).
+# O site do endereço público (o preparar.sh copia este arquivo para o volume publico; o
+# compose põe em RAPA_DOMINIO o que está em /publico/endereco): https://nome, com HTTPS
+# automático, ou http://nome:porta (RAPA_PORTA_HTTP), sem HTTPS.
 {$RAPA_DOMINIO} {
   encode zstd gzip
+  # Só no http://: sem o IP de quem chama, o Keycloak vê o Caddy (rede interna) e não recusa
+  # o login com "HTTPS required" (a regra dos realms para quem vem de fora).
+  @sso_sem_tls {
+    path /sso/*
+    protocol http
+  }
+  handle @sso_sem_tls {
+    reverse_proxy keycloak:8080 {
+      header_up -X-Forwarded-For
+    }
+  }
   # Keycloak: login, tokens e o console de administração (/sso/admin).
   handle /sso/* {
     reverse_proxy keycloak:8080

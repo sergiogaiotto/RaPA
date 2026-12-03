@@ -329,7 +329,10 @@ class DevTokenVerifier(StaticTokenVerifier):
 def _check_url(value: str, what: str) -> str:
     parts = urlsplit(value)
     host = (parts.hostname or "").lower()
-    local = host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".test")
+    # Um nome sem ponto (o serviço "keycloak" do Compose) só existe na rede interna dos
+    # contêineres: as chaves não passam pela internet.
+    internal = "." not in host and ":" not in host
+    local = internal or host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".test")
     if not host or not (parts.scheme == "https" or (parts.scheme == "http" and local)):
         raise ValueError(f"{what} precisa usar https")
     return value

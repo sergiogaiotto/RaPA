@@ -18,16 +18,29 @@ fi
 dominio=
 if [ -s "$p/dominio" ]; then
   read -r dominio < "$p/dominio"
-  export RAPA_PUBLIC_URL="https://$dominio"
-  export RAPA_JWT_ISSUER="https://$dominio/sso/realms/rapa"
-  export RAPA_JWKS_URL="https://$dominio/sso/realms/rapa/protocol/openid-connect/certs"
-  export RAPA_OIDC_REDIRECT_URI="https://$dominio/auth/oidc/retorno"
+  # O endereço inteiro (http:// e a porta, com RAPA_PORTA_HTTP); um preparar antigo só grava
+  # o nome.
+  endereco="https://$dominio"
+  if [ -s "$p/endereco" ]; then read -r endereco < "$p/endereco"; fi
+  export RAPA_PUBLIC_URL="$endereco"
+  export RAPA_JWT_ISSUER="$endereco/sso/realms/rapa"
+  export RAPA_JWKS_URL="$RAPA_JWT_ISSUER/protocol/openid-connect/certs"
+  export RAPA_OIDC_REDIRECT_URI="$endereco/auth/oidc/retorno"
+  case $endereco in
+    http://*)
+      # Sem HTTPS: o cookie da sessão sem Secure (o navegador recusaria) e as chaves dos
+      # tokens direto do Keycloak, pela rede interna.
+      export RAPA_COOKIE_SEGURO=0
+      export RAPA_JWKS_URL="http://keycloak:8080/sso/realms/rapa/protocol/openid-connect/certs"
+      ;;
+  esac
 fi
 if [ "$(id -u)" = "0" ]; then
   # O RaPA chama o Keycloak pelo nome público (emissor, JWKS e troca do código):
-  # dentro da rede, o nome cai direto no Caddy, com o mesmo certificado.
+  # dentro da rede, o nome cai direto no Caddy, com o mesmo certificado. Um IP (só com
+  # RAPA_PORTA_HTTP) vai pela VPS.
   hosts=${RAPA_ARQUIVO_HOSTS:-/etc/hosts}
-  if [ -n "$dominio" ] && [ -n "${CADDY_IP:-}" ] &&
+  if [ -n "$dominio" ] && [ -n "${CADDY_IP:-}" ] && [ "${dominio#*[a-z]}" != "$dominio" ] &&
     ! grep -qxF "$CADDY_IP $dominio" "$hosts"; then
     printf '%s %s\n' "$CADDY_IP" "$dominio" >> "$hosts"
   fi

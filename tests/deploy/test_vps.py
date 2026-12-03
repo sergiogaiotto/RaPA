@@ -580,7 +580,8 @@ def _preparar_endereco(
     script = _arquivo("preparar.sh")
     trecho = script[script.index("# O endereço público") : script.index("chmod 0755 /publico")]
     publico = tmp_path / "publico"
-    publico.mkdir()
+    # Sem gravados, o /publico fica como a subida anterior (se houve uma) o deixou.
+    publico.mkdir(exist_ok=True)
     _grava(publico, gravados or {})
     hostname = tmp_path / "hostname"
     hostname.write_text("", encoding="utf-8")
@@ -681,6 +682,29 @@ def test_preparar_avisa_quando_o_endereco_muda(
 
 
 @pytest.mark.parametrize(
+    ("primeira", "segunda", "avisa"),
+    [
+        ("", "", False),
+        ("8082", "8082", False),
+        ("", "8082", True),
+        ("8082", "", True),
+        ("8082", "8083", True),
+    ],
+)
+def test_preparar_le_o_endereco_do_preparar_anterior(
+    tmp_path: Path, primeira: str, segunda: str, avisa: bool
+) -> None:
+    """O preparar de agora grava o dominio e o endereco com a mesma hora: na subida seguinte,
+    o endereco gravado vale (não é tomado por um de antes de uma volta de RAPA_VERSAO)."""
+    saida, _ = _preparar_endereco(tmp_path, {"RAPA_DOMINIO": DOMINIO, "RAPA_PORTA_HTTP": primeira})
+    assert saida.returncode == 0, saida.stderr
+    assert "AVISO: o endereço público mudou" not in saida.stdout
+    saida, _ = _preparar_endereco(tmp_path, {"RAPA_DOMINIO": DOMINIO, "RAPA_PORTA_HTTP": segunda})
+    assert saida.returncode == 0, saida.stderr
+    assert ("AVISO: o endereço público mudou" in saida.stdout) == avisa, saida.stdout
+
+
+@pytest.mark.parametrize(
     ("porta", "publicadas"),
     [("", {"80:80", "443:443", "443:443/udp"}), ("8082", {"8082:8082", "8082:8082/udp"})],
 )
@@ -720,6 +744,10 @@ def test_o_compose_publica_cada_porta_uma_vez(
     )
     if versao.returncode != 0:
         pytest.skip("docker sem o plugin compose")
+    numeros = re.match(r"v?(\d+)\.(\d+)", versao.stdout.strip())
+    assert numeros, versao.stdout
+    if porta and (int(numeros[1]), int(numeros[2])) < (2, 24):
+        pytest.skip("Compose < 2.24 não junta as linhas de porta iguais (README)")
     opcoes = ["-f", str(COMPOSE), "--project-directory", str(tmp_path), "-p", "teste"]
     saida = subprocess.run(  # noqa: S603 - o docker do PATH com o compose do repositório
         ["docker", "compose", *opcoes, "config", "--format", "json"],  # noqa: S607
@@ -832,6 +860,26 @@ def test_caddy_e_keycloak_leem_o_endereco_que_vale(
     # O Caddyfile recebe em RAPA_DOMINIO o site inteiro; https://nome e o nome são o mesmo site.
     site = _roda_comando("caddy", "sh", "RAPA_DOMINIO", tmp_path)
     assert site == (endereco if endereco.startswith("http://") else gravados["dominio"])
+    assert _roda_comando("keycloak", "bash", "KC_HOSTNAME", tmp_path) == f"{endereco}/sso"
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="o comando do keycloak é bash")
+@pytest.mark.parametrize(
+    ("porta", "endereco"),
+    [("", f"https://{DOMINIO}"), ("8082", f"http://{DOMINIO}:8082")],
+)
+def test_caddy_e_keycloak_leem_o_que_o_preparar_gravou(
+    tmp_path: Path, porta: str, endereco: str
+) -> None:
+    """Com o /publico do preparar de agora (o dominio e o endereco com a mesma hora)."""
+    saida, _ = _preparar_endereco(tmp_path, {"RAPA_DOMINIO": DOMINIO, "RAPA_PORTA_HTTP": porta})
+    assert saida.returncode == 0, saida.stderr
+    segredos = tmp_path / "segredos"
+    segredos.mkdir()
+    for nome in ("keycloak", "admin", "oidc"):
+        (segredos / nome).write_text("segredo\n", encoding="utf-8")
+    # O site inteiro, também no HTTPS (https://nome é o mesmo site que o nome).
+    assert _roda_comando("caddy", "sh", "RAPA_DOMINIO", tmp_path) == endereco
     assert _roda_comando("keycloak", "bash", "KC_HOSTNAME", tmp_path) == f"{endereco}/sso"
 
 

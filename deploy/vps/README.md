@@ -49,7 +49,7 @@ docker image inspect --format '{{.Created}}' ghcr.io/sergiogaiotto/rapa-vps:main
 
 As senhas internas (banco, papéis, dono das tabelas, segredo do cliente OIDC, chave dos webhooks e o `admin` do Keycloak) são sorteadas na primeira subida e ficam nos volumes `segredos_banco`, `segredos_dono`, `segredos_rapa` e `segredos_keycloak`. Não apague esses volumes sem apagar também o volume `banco`: as senhas do banco e do Keycloak nasceram deles.
 
-O endereço público é decidido de novo a cada subida. Se você usa `RAPA_DOMINIO` ou `RAPA_PORTA_HTTP`, elas têm de estar em todas as subidas (no painel da Hostinger, fica guardada no `.env` do projeto); sem ela, o endereço volta a ser o hostname. Trocar `RAPA_DOMINIO` ou `RAPA_PORTA_HTTP` reinicia sozinho quem lê o endereço; trocar o hostname da VPS, não: depois de implantar de novo, rode `docker compose restart rapa keycloak caddy` na pasta do projeto (o log do `preparar` avisa).
+O endereço público é decidido de novo a cada subida. Se você usa `RAPA_DOMINIO` ou `RAPA_PORTA_HTTP`, elas têm de estar em todas as subidas (no painel da Hostinger, ficam guardadas no `.env` do projeto): sem `RAPA_DOMINIO`, o endereço volta a ser o hostname; sem `RAPA_PORTA_HTTP`, volta ao HTTPS nas portas 80 e 443. Trocar `RAPA_DOMINIO` ou `RAPA_PORTA_HTTP` reinicia sozinho quem lê o endereço; trocar o hostname da VPS, não: depois de implantar de novo, rode `docker compose restart rapa keycloak caddy` na pasta do projeto (o log do `preparar` avisa).
 
 ## 1. Publicar pelo Gerenciador Docker da Hostinger
 
@@ -71,7 +71,7 @@ O endereço público é decidido de novo a cada subida. Se você usa `RAPA_DOMIN
 Para uma VPS em que outro proxy (o Traefik ou o Nginx de outros projetos) já ocupa as portas 80 e 443, o RaPA atende em `http://` numa porta livre, sem certificado. Pede:
 
 - o Docker Compose 2.24 ou mais novo (`docker compose version`; um mais antigo recusa o arquivo com `ports array items[0,1] must be unique`);
-- o `docker-compose.yml` e a imagem desta versão em diante. Um projeto importado antes dela guarda o compose antigo, que não repassa `RAPA_PORTA_HTTP` (o log do `preparar` avisa): na Hostinger, cole o `docker-compose.yml` novo no editor do projeto (num projeto ainda sem dados, também dá para apagá-lo e importar de novo pela URL) e use **Atualizar** para baixar a imagem nova.
+- o `docker-compose.yml` e a imagem desta versão em diante. Um projeto importado antes dela guarda o compose antigo, que não repassa `RAPA_PORTA_HTTP` (com a imagem desta versão, o log do `preparar` avisa; com uma anterior, ele só mostra `RaPA: https://...`): na Hostinger, cole o `docker-compose.yml` novo no editor do projeto (num projeto ainda sem dados, também dá para apagá-lo e importar de novo pela URL) e use **Atualizar** para baixar a imagem nova.
 
 Em **Gerenciar** → **Variáveis de ambiente (.env)** do projeto (ou no `.env` da pasta, fora da Hostinger):
 
@@ -298,8 +298,8 @@ O hub de LLM também fica desligado: a revisão da gravação e o conserto mostr
 - **O log do `preparar` diz "AVISO: o docker-compose.yml deste projeto é anterior ao RAPA_PORTA_HTTP"**: o projeto guarda um compose antigo. Sem `RAPA_PORTA_HTTP`, nada muda; para usá-la, troque o compose (seção "Numa porta, sem HTTPS").
 - **`ports array items[0,1] must be unique`** ao implantar com `RAPA_PORTA_HTTP`: o Docker Compose é anterior ao 2.24. Atualize o Docker.
 - **`preparar` sai com "ERRO: RAPA_PORTA_HTTP inválida"**: um número de 1 a 65535, sem zero à esquerda, fora o 443. Com letras, o próprio Compose recusa a porta antes de subir.
-- **"address already in use" ou "port is already allocated" no `caddy`**: outro processo ocupa a porta 80, a 443 ou a do `RAPA_PORTA_HTTP`. `ss -ltnp` mostra quem; libere as portas ou use outra em `RAPA_PORTA_HTTP`. Se o erro é nas portas 80 e 443 mesmo com `RAPA_PORTA_HTTP` no `.env`, o compose do projeto é anterior a ela (o log do `preparar` avisa).
-- **Com `RAPA_PORTA_HTTP`, a porta não responde e o log do `preparar` mostra `RaPA: https://...`**: a imagem é anterior a esta versão (o `preparar` vem dela). Use **Atualizar** (seção "Atualizar").
+- **"address already in use" ou "port is already allocated" no `caddy`**: outro processo ocupa a porta 80, a 443 ou a do `RAPA_PORTA_HTTP`. `ss -ltnp` mostra quem; libere as portas ou use outra em `RAPA_PORTA_HTTP`. Se o erro é nas portas 80 e 443 mesmo com `RAPA_PORTA_HTTP` no `.env`, o compose do projeto é anterior a ela: troque-o (seção "Numa porta, sem HTTPS").
+- **Com `RAPA_PORTA_HTTP`, a porta não responde e o log do `preparar` mostra `RaPA: https://...`**: o compose ou a imagem do projeto é anterior a esta versão. Se o log também diz "AVISO: o docker-compose.yml deste projeto é anterior ao RAPA_PORTA_HTTP", troque o compose (seção "Numa porta, sem HTTPS"); **Atualizar** sozinho não troca. Senão, a imagem é a antiga (o `preparar` vem dela): use **Atualizar** (seção "Atualizar").
 - **Com `RAPA_PORTA_HTTP`, o navegador abre `https://` na porta e dá erro de SSL**: HSTS de quando o nome respondia em HTTPS (seção "Numa porta, sem HTTPS"). Use outro nome ou o IP.
 - **O site todo fora do ar depois de uma implantação que falhou**: quando o `preparar` ou a `migracao` falha, `rapa`, `keycloak` e `caddy` ficam parados, também depois de reiniciar a VPS, até a próxima implantação que der certo. O log de quem falhou diz o motivo; corrija (o `RAPA_DOMINIO`, ou o `RAPA_VERSAO` de volta à etiqueta de antes) e implante de novo.
 - **`migracao` sai com `Can't locate revision`**: a imagem é mais antiga que o banco (voltou o `RAPA_VERSAO` depois de uma migração). Volte à etiqueta de antes ou restaure o dump de antes da atualização (seção "Restaurar").

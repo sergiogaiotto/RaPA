@@ -1,0 +1,181 @@
+# RaPA numa VPS só, com HTTPS (Gerenciador Docker da Hostinger: Compose → URL do arquivo cru
+# deste compose). Sobe sem nenhuma variável: o endereço público é o hostname da VPS e as senhas
+# são sorteadas na primeira subida. Imagens prontas (ghcr.io/sergiogaiotto/rapa-vps, publicada
+# pelo GitHub Actions), sem build na VPS. Sem "name:": o projeto é o nome dado no painel.
+# Pede o Docker Compose 2.20 ou mais novo. Variáveis opcionais e passo a passo:
+# deploy/vps/README.md.
+
+services:
+  preparar:
+    image: ghcr.io/sergiogaiotto/rapa-vps:${RAPA_VERSAO:-main}
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/etc/rapa/preparar.sh"]
+    environment:
+      RAPA_DOMINIO: ${RAPA_DOMINIO:-}
+    volumes:
+      - segredos_banco:/segredos/banco
+      - segredos_dono:/segredos/dono
+      - segredos_rapa:/segredos/rapa
+      - segredos_keycloak:/segredos/keycloak
+      - publico:/publico
+      - importacao:/importacao
+      - dados:/dados
+      - /etc/hostname:/host/hostname:ro
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  banco:
+    image: postgres:18-alpine
+    container_name: rapa-banco
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD_FILE: /segredos/postgres
+    volumes:
+      - banco:/var/lib/postgresql
+      - segredos_banco:/segredos:ro
+    depends_on:
+      preparar:
+        condition: service_completed_successfully
+    healthcheck:
+      # Por TCP: o servidor temporário da primeira inicialização só ouve o socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [rapa]
+
+  migracao:
+    image: ghcr.io/sergiogaiotto/rapa-vps:${RAPA_VERSAO:-main}
+    # Também roda os comandos de dono: docker compose run --rm --no-deps migracao python -m ...
+    command: ["/bin/sh", "/etc/rapa/migrar.sh"]
+    environment:
+      RAPA_COMO_DONO: "1"
+    volumes:
+      - segredos_rapa:/segredos:ro
+      - segredos_dono:/segredos-dono:ro
+      - segredos_banco:/segredos-banco:ro
+      - segredos_keycloak:/segredos-keycloak:ro
+      - dados:/dados
+    depends_on:
+      banco:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    restart: "no"
+    networks: [rapa]
+
+  rapa:
+    image: ghcr.io/sergiogaiotto/rapa-vps:${RAPA_VERSAO:-main}
+    container_name: rapa
+    restart: unless-stopped
+    # Root só para o /etc/hosts; o ambiente.sh desce para o 10001, sem outra capacidade.
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    environment:
+      HOME: /root
+      CADDY_IP: 10.247.47.10
+      FORWARDED_ALLOW_IPS: 10.247.47.10
+      RAPA_CONCORRENCIA: ${RAPA_CONCORRENCIA:-2}
+      RAPA_SESSOES_POR_EMPRESA: ${RAPA_SESSOES_POR_EMPRESA:-1}
+      RAPA_SESSOES_MAX: ${RAPA_SESSOES_MAX:-2}
+      RAPA_DOCS_API: ${RAPA_DOCS_API:-0}
+    volumes:
+      - segredos_rapa:/segredos:ro
+      - publico:/publico:ro
+      - dados:/dados
+    shm_size: 1gb
+    # restart: um preparar novo (outro domínio, outra imagem) reinicia quem lê o que ele grava.
+    depends_on:
+      preparar:
+        condition: service_completed_successfully
+        restart: true
+      migracao:
+        condition: service_completed_successfully
+    networks: [rapa]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    container_name: rapa-keycloak
+    restart: unless-stopped
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >-
+        read -r dominio < /publico/dominio &&
+        export KC_HOSTNAME="https://$$dominio/sso"
+        KC_DB_PASSWORD="$$(< /segredos/keycloak)"
+        KC_BOOTSTRAP_ADMIN_PASSWORD="$$(< /segredos/admin)"
+        RAPA_OIDC_SEGREDO="$$(< /segredos/oidc)" &&
+        exec /opt/keycloak/bin/kc.sh start --import-realm
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://banco:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_HTTP_RELATIVE_PATH: /sso
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_CACHE: local
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      JAVA_OPTS_KC_HEAP: -Xms256m -Xmx768m
+      TZ: America/Sao_Paulo
+    volumes:
+      - segredos_keycloak:/segredos:ro
+      - publico:/publico:ro
+      - importacao:/opt/keycloak/data/import:ro
+    depends_on:
+      preparar:
+        condition: service_completed_successfully
+        restart: true
+      migracao:
+        condition: service_completed_successfully
+    networks: [rapa]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        read -r RAPA_DOMINIO < /publico/dominio && export RAPA_DOMINIO &&
+        exec caddy run --config /publico/Caddyfile --adapter caddyfile
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - publico:/publico:ro
+      - caddy_dados:/data
+      - caddy_config:/config
+    depends_on:
+      preparar:
+        condition: service_completed_successfully
+        restart: true
+      rapa:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    networks:
+      rapa:
+        ipv4_address: 10.247.47.10
+
+networks:
+  rapa:
+    ipam:
+      config:
+        - subnet: 10.247.47.0/24
+
+# Um volume de segredos por consumidor. Os do banco e do Keycloak nasceram com o volume
+# "banco": não apague um sem o outro.
+volumes:
+  segredos_banco:
+  segredos_dono:
+  segredos_rapa:
+  segredos_keycloak:
+  publico:
+  importacao:
+  banco:
+  dados:
+  caddy_dados:
+  caddy_config:

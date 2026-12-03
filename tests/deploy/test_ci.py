@@ -17,6 +17,7 @@ SCRIPTS = (
     "deploy/ci/instalar-bao.sh",
     "deploy/ci/testar-controle.sh",
     "deploy/ci/testar-executor.sh",
+    "deploy/ci/testar-vps.sh",
     "deploy/kind/instalar.sh",
     "deploy/kind/testar.sh",
     "deploy/kind/recolher-logs.sh",

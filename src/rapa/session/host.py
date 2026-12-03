@@ -129,6 +129,10 @@ _WEB_SCHEMES = frozenset({"http", "https", "about", "blob", "data", "chrome-erro
 _REFUSAL_WINDOW_S = 3.0
 #: Intervalo mínimo entre dois avisos de endereço interno recusado.
 _REFUSAL_WARNING_S = 10.0
+#: Esperas entre as tentativas de ligar a tela depois de uma recusa do Chromium, que recusa o
+#: Page.startScreencast ("Not attached to an active page") por alguns milissegundos em torno da
+#: troca do processo da página, inclusive logo depois do framenavigated.
+_SCREENCAST_RETRY_S = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)
 #: Os argumentos do operador que decidem por onde o navegador sai nunca valem para a
 #: sessão (:data:`rapa.session.egress.PROXY_SWITCHES`): tirariam a guarda do caminho.
 _PROXY_SWITCHES = PROXY_SWITCHES
@@ -220,6 +224,9 @@ class SessionHost:
         self._page: Page | None = None
         self._cdp: CDPSession | None = None
         self._casting = False
+        #: Um início ou uma parada da tela por vez: a conexão, o tamanho, a navegação e a saída
+        #: da pessoa pedem os dois, e ``_casting`` tem de seguir o que o Chromium faz.
+        self._casting_lock = asyncio.Lock()
         self._size = (config.width, config.height)
         self._screen: tuple[int, int] | None = None
         self._mouse = MouseState()
@@ -457,10 +464,15 @@ class SessionHost:
             if page.url.startswith("chrome-error:"):
                 # Um link, um redirecionamento ou o "navegar" para um endereço interno.
                 self._warn_refused()
+            # Se a tela não começou (a pessoa conectou durante a troca do processo da página, por
+            # exemplo na navegação do endereço inicial), começa com o documento novo, sem
+            # esperar a pessoa mudar o tamanho.
+            self._spawn(self._start_screencast)
             self._spawn(self._send_page_info)
 
     def _on_load(self, page: Page) -> None:
         if page is self._page:
+            self._spawn(self._start_screencast)
             self._spawn(self._send_page_info)
 
     async def _send_page_info(self) -> None:
@@ -515,30 +527,48 @@ class SessionHost:
     # -- tela ------------------------------------------------------------------
 
     async def _start_screencast(self) -> None:
-        cdp = self._cdp
-        if cdp is None or self._casting or self._client is None:
-            return
-        width, height = self._size
-        try:
-            await cdp.send(
-                "Page.startScreencast",
-                {
-                    "format": "jpeg",
-                    "quality": self.config.jpeg_quality,
-                    "maxWidth": width,
-                    "maxHeight": height,
-                    "everyNthFrame": 1,
-                },
-            )
-        except PlaywrightError:
-            return
-        self._casting = cdp is self._cdp
+        """Liga a tela; se o Chromium recusar, tenta de novo em segundo plano."""
+        if not await self._try_screencast():
+            self._spawn(self._retry_screencast)
+
+    async def _retry_screencast(self) -> None:
+        for delay in _SCREENCAST_RETRY_S:
+            await asyncio.sleep(delay)
+            if await self._try_screencast():
+                return
+        logger.info("a tela não começou: o navegador recusou todas as tentativas")
+
+    async def _try_screencast(self) -> bool:
+        """Uma tentativa; False só se o navegador recusou e ainda há a quem mandar a tela."""
+        async with self._casting_lock:
+            cdp = self._cdp
+            if cdp is None or self._casting or self._client is None or self._stopping:
+                return True
+            width, height = self._size
+            try:
+                await cdp.send(
+                    "Page.startScreencast",
+                    {
+                        "format": "jpeg",
+                        "quality": self.config.jpeg_quality,
+                        "maxWidth": width,
+                        "maxHeight": height,
+                        "everyNthFrame": 1,
+                    },
+                )
+            except PlaywrightError:
+                return cdp is not self._cdp
+            self._casting = cdp is self._cdp
+            return True
 
     async def _stop_screencast(self) -> None:
-        cdp, self._casting = self._cdp, False
-        if cdp is not None:
-            with contextlib.suppress(Exception):
-                await cdp.send("Page.stopScreencast")
+        # Na trava: um início que ainda espera a resposta do navegador termina antes, e não
+        # deixa ``_casting`` ligado depois desta parada.
+        async with self._casting_lock:
+            cdp, self._casting = self._cdp, False
+            if cdp is not None:
+                with contextlib.suppress(Exception):
+                    await cdp.send("Page.stopScreencast")
 
     def _on_frame(self, cdp: CDPSession, params: dict[str, Any]) -> None:
         self._spawn(lambda: self._frame(cdp, params))

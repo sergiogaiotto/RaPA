@@ -352,8 +352,13 @@ def test_settings_refuse_weak_configuration() -> None:
         JwtSettings(issuer=ISSUER, audience=AUDIENCE, jwks_url=JWKS_URL, algorithms={"HS256"})
     with pytest.raises(ValidationError):
         JwtSettings(issuer=ISSUER, audience=AUDIENCE, jwks_url="http://sso.exemplo.com/certs")
+    for publico in ("http://10.0.0.5:8080/certs", "http://[fd00::5]:8080/certs", "ftp://sso/c"):
+        with pytest.raises(ValidationError):
+            JwtSettings(issuer=ISSUER, audience=AUDIENCE, jwks_url=publico)
     local = JwtSettings(issuer=ISSUER, audience=AUDIENCE, jwks_url="http://localhost:8080/c")
     assert local.algorithms == frozenset({"RS256", "ES256"})
+    # Um serviço da rede interna dos contêineres (o keycloak do compose da VPS).
+    JwtSettings(issuer=ISSUER, audience=AUDIENCE, jwks_url="http://keycloak:8080/sso/c")
     with pytest.raises(ValueError):
         StaticTokenVerifier({})
     with pytest.raises(ValueError):

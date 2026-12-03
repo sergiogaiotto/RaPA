@@ -160,22 +160,25 @@ def _gerados() -> dict[str, set[str]]:
     return gerados
 
 
-def _roda_ambiente(tmp_path: Path, comando: str) -> tuple[str, Path]:
+def _roda_ambiente(
+    tmp_path: Path, comando: str, extra: Mapping[str, str] | None = None
+) -> tuple[str, Path]:
     """Executa o ``ambiente.sh`` de verdade com o ambiente do serviço ``rapa`` (o da imagem e o
     do compose) e segredos e endereço de mentira."""
-    segredos, publico = tmp_path / "segredos", tmp_path / "publico"
-    segredos.mkdir()
-    publico.mkdir()
-    for nome in ("app", "despachante", "dono", "oidc", "webhooks"):
+    segredos, publico, dono = tmp_path / "segredos", tmp_path / "publico", tmp_path / "dono"
+    for pasta in (segredos, publico, dono):
+        pasta.mkdir()
+    for nome in ("app", "despachante", "oidc", "webhooks"):
         (segredos / nome).write_text("ab" * 32 + "\n", encoding="utf-8")
+    (dono / "dono").write_text("cd" * 32 + "\n", encoding="utf-8")
     (publico / "dominio").write_text(f"{DOMINIO}\n", encoding="utf-8")
     hosts = tmp_path / "hosts"
     hosts.write_text("127.0.0.1\tlocalhost\n", encoding="utf-8")
     script = tmp_path / "ambiente.sh"
     shutil.copyfile(VPS / "ambiente.sh", script)
-    for pasta in (tmp_path, segredos, publico):
+    for pasta in (tmp_path, segredos, publico, dono):
         pasta.chmod(0o755)
-    for arquivo in (*segredos.iterdir(), *publico.iterdir(), script):
+    for arquivo in (*segredos.iterdir(), *publico.iterdir(), *dono.iterdir(), script):
         arquivo.chmod(0o644)
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -183,7 +186,9 @@ def _roda_ambiente(tmp_path: Path, comando: str) -> tuple[str, Path]:
         **_ambiente("rapa"),
         "RAPA_SEGREDOS": str(segredos),
         "RAPA_PUBLICO": str(publico),
+        "RAPA_SEGREDOS_DONO": str(dono),
         "RAPA_ARQUIVO_HOSTS": str(hosts),
+        **(extra or {}),
     }
     saida = subprocess.run(  # noqa: S603 - o sh do PATH com o script do repositório
         ["sh", str(script), "sh", "-c", comando],  # noqa: S607
@@ -196,8 +201,8 @@ def _roda_ambiente(tmp_path: Path, comando: str) -> tuple[str, Path]:
     return saida.stdout, hosts
 
 
-def _exportado(tmp_path: Path) -> dict[str, str]:
-    saida, _ = _roda_ambiente(tmp_path, "env -0")
+def _exportado(tmp_path: Path, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    saida, _ = _roda_ambiente(tmp_path, "env -0", extra)
     return dict(linha.split("=", 1) for linha in saida.split("\0") if "=" in linha)
 
 
@@ -226,12 +231,34 @@ def test_o_workflow_publica_a_imagem_que_o_compose_baixa() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     # O "on:" vira True no YAML 1.1 do PyYAML.
     gatilhos = workflow[True]
-    assert gatilhos["push"]["branches"] == ["main"]
-    assert "deploy/vps/**" in gatilhos["push"]["paths"]
-    assert "workflow_dispatch" in gatilhos
-    assert workflow["permissions"] == {"contents": "read", "packages": "write"}
+    assert set(gatilhos) == {"workflow_run", "schedule", "workflow_dispatch"}
+    # Depois do CI verde de um push ao main deste repositório, nunca de um fork.
+    ci = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    assert gatilhos["workflow_run"] == {
+        "workflows": [ci["name"]],
+        "types": ["completed"],
+        "branches": ["main"],
+    }
+    assert workflow["permissions"] == {
+        "actions": "read",
+        "contents": "read",
+        "packages": "write",
+    }
     [job] = workflow["jobs"].values()
+    for condicao in (
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.event == 'push'",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+    ):
+        assert condicao in job["if"]
+    assert job["env"]["REVISAO"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
+    assert job["steps"][0]["with"]["ref"] == "${{ env.REVISAO }}"
+    # A agenda semanal (as correções do Chromium) só publica o que o CI aprovou.
+    [conferencia] = [p for p in job["steps"] if "actions/workflows/ci.yml/runs" in p.get("run", "")]
+    assert conferencia["if"] == "github.event_name == 'schedule'"
+    assert "status=success" in conferencia["run"] and "exit 1" in conferencia["run"]
     comandos = "\n".join(passo.get("run", "") for passo in job["steps"])
+    assert "${{" not in comandos
     assert 'imagem="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/rapa-vps"' in comandos
     assert "--target controle" in comandos
     assert "--build-arg BASE=rapa-controle" in comandos
@@ -276,6 +303,10 @@ def test_o_servidor_aceita_o_ambiente_da_vps(tmp_path: Path) -> None:
     assert settings.cookie_secure
     assert not settings.dev
     assert "RAPA_OWNER_DATABASE_URL" not in env
+    como_dono = tmp_path / "como-dono"
+    como_dono.mkdir()
+    dono = _exportado(como_dono, {"RAPA_COMO_DONO": "1"})["RAPA_OWNER_DATABASE_URL"]
+    assert dono == f"postgresql://rapa_owner:{'cd' * 32}@banco:5432/rapa"
     # Uma máquina só: sem OpenBao, artefatos e pastas no volume /dados, o Chromium da imagem
     # sem o sandbox dele e sem a porta das métricas.
     assert settings.backends.vault is VaultKind.NONE
@@ -295,8 +326,11 @@ def test_o_servidor_aceita_o_ambiente_da_vps(tmp_path: Path) -> None:
     os.geteuid() != 0 or shutil.which("setpriv") is None, reason="precisa de root e setpriv"
 )
 def test_como_root_poe_o_endereco_no_hosts_e_desce_de_usuario(tmp_path: Path) -> None:
-    saida, hosts = _roda_ambiente(tmp_path, "id -u")
-    assert saida.split() == ["10001"]
+    # O root do contêiner tem HOME=/root (um .bashrc plantado em /tmp não roda como root); o
+    # RaPA, já como 10001, volta para /tmp.
+    assert _ambiente("rapa")["HOME"] == "/root"
+    saida, hosts = _roda_ambiente(tmp_path, 'id -u; echo "$HOME"')
+    assert saida.split() == ["10001", "/tmp"]
     linha = f"{_ambiente('rapa')['CADDY_IP']} {DOMINIO}"
     assert hosts.read_text(encoding="utf-8").splitlines()[-1] == linha
     # Uma segunda subida não repete a linha.
@@ -364,8 +398,15 @@ def test_toda_variavel_do_rapa_existe_no_codigo(tmp_path: Path) -> None:
         for arquivo in (REPO / "src" / "rapa").rglob("*.py")
         for nome in re.findall(r"RAPA_[A-Z0-9_]+", arquivo.read_text(encoding="utf-8"))
     }
-    so_do_script = {"RAPA_SEGREDOS", "RAPA_PUBLICO", "RAPA_ARQUIVO_HOSTS"}
-    usadas = {n for n in _exportado(tmp_path) if n.startswith("RAPA_")} - so_do_script
+    so_do_script = {
+        "RAPA_SEGREDOS",
+        "RAPA_PUBLICO",
+        "RAPA_SEGREDOS_DONO",
+        "RAPA_ARQUIVO_HOSTS",
+        "RAPA_COMO_DONO",
+    }
+    exportadas = _exportado(tmp_path, {"RAPA_COMO_DONO": "1"})
+    usadas = {n for n in exportadas if n.startswith("RAPA_")} - so_do_script
     assert usadas - lidas == set()
 
 
@@ -400,6 +441,9 @@ def test_cada_arquivo_lido_esta_no_volume_montado() -> None:
         texto = "\n".join([_interpola(json.dumps(_servico(servico))), *map(_arquivo, scripts)])
         caminhos = set(re.findall(r"(/segredos(?:-\w+)?|/publico)/([\w.]+)", texto))
         caminhos |= {("/segredos", n) for n in re.findall(r'\$s/(\w+)"', texto)}
+        # O ambiente.sh só lê a senha do dono com RAPA_COMO_DONO=1.
+        if _ambiente(servico).get("RAPA_COMO_DONO") == "1":
+            caminhos |= {("/segredos-dono", n) for n in re.findall(r'\$d/(\w+)"', texto)}
         montagens = _montagens(servico)
         # O ambiente.sh só lê o endereço público se ele estiver montado ([ -s "$p/dominio" ]).
         if "/publico" in montagens:
@@ -417,21 +461,32 @@ def test_cada_arquivo_lido_esta_no_volume_montado() -> None:
             leituras.setdefault(servico, set()).add(f"{volume}/{nome}")
     assert leituras["banco"] == {"segredos_banco/postgres"}
     assert leituras["caddy"] == {"publico/dominio", "publico/Caddyfile"}
-    assert {"segredos_rapa/dono", "segredos_banco/postgres"} <= leituras["migracao"]
-    assert not any("segredos_banco" in item for item in leituras["rapa"])
-    assert not any("admin" in item for item in leituras["rapa"])
-    # O rapa tem a senha do dono para os comandos de administração que mexem na empresa como
-    # dona das tabelas (docker exec -e RAPA_COMO_DONO=1 rapa ...); o despachante, no mesmo
-    # processo, já passa por cima do RLS.
-    # Cada contêiner monta só o volume de segredos dele (o caddy, nenhum).
+    assert {"segredos_dono/dono", "segredos_banco/postgres"} <= leituras["migracao"]
+    assert leituras["rapa"] == {
+        "publico/dominio",
+        "segredos_rapa/app",
+        "segredos_rapa/despachante",
+        "segredos_rapa/oidc",
+        "segredos_rapa/webhooks",
+    }
+    assert leituras["keycloak"] == {
+        "publico/dominio",
+        "segredos_keycloak/admin",
+        "segredos_keycloak/keycloak",
+        "segredos_keycloak/oidc",
+    }
+    # O dono das tabelas fica longe do contêiner que atende o tráfego e roda o Chromium; uma
+    # instalação antiga, com a senha dele no volume do rapa, a perde na próxima subida.
+    assert "rm -f /segredos/rapa/dono" in _arquivo("preparar.sh")
+    # Cada contêiner monta só os volumes de segredos dele (o caddy, nenhum).
     segredos = {
         servico: {v for v in _montagens(servico).values() if v.startswith("segredos_")}
         for servico in _compose()["services"]
     }
     assert segredos == {
-        "preparar": {"segredos_banco", "segredos_rapa", "segredos_keycloak"},
+        "preparar": {"segredos_banco", "segredos_dono", "segredos_rapa", "segredos_keycloak"},
         "banco": {"segredos_banco"},
-        "migracao": {"segredos_banco", "segredos_rapa", "segredos_keycloak"},
+        "migracao": {"segredos_banco", "segredos_dono", "segredos_rapa", "segredos_keycloak"},
         "rapa": {"segredos_rapa"},
         "keycloak": {"segredos_keycloak"},
         "caddy": set(),
@@ -443,12 +498,36 @@ def test_cada_arquivo_lido_esta_no_volume_montado() -> None:
 
 
 def test_o_realm_da_vps_e_o_do_keycloak() -> None:
-    realm = json.loads(_arquivo("realm-rapa.json").replace("${RAPA_DOMINIO}", DOMINIO))
+    realm = json.loads(_arquivo("realm-rapa.json"))
     exemplo = json.loads(REALM.read_text(encoding="utf-8"))
     assert realm.pop("resetPasswordAllowed") is False
     exemplo.pop("resetPasswordAllowed")
-    clientes = {c["clientId"]: c for c in realm["clients"]}
-    assert clientes["rapa-interface"].pop("secret") == "${RAPA_OIDC_SEGREDO}"
+    interface = {c["clientId"]: c for c in realm["clients"]}["rapa-interface"]
+    assert interface.pop("secret") == "${RAPA_OIDC_SEGREDO}"
+    # Os endereços do cliente são relativos à origem do Keycloak (https://DOMINIO): o realm é
+    # importado uma vez só, e trocar o domínio depois não pede mexer nele.
+    assert interface.pop("redirectUris") == ["/auth/oidc/retorno"]
+    assert interface.pop("webOrigins") == ["+"]
+    assert interface["attributes"].pop("post.logout.redirect.uris") == "/"
+    original = {c["clientId"]: c for c in exemplo["clients"]}["rapa-interface"]
+    assert original.pop("redirectUris") == ["https://rapa.exemplo.test/auth/oidc/retorno"]
+    assert original.pop("webOrigins") == ["https://rapa.exemplo.test"]
+    assert original["attributes"].pop("post.logout.redirect.uris") == "https://rapa.exemplo.test/"
     for cliente in (*realm["clients"], *exemplo["clients"]):
         cliente.pop("description")
     assert realm == exemplo
+
+
+def test_um_preparar_novo_reinicia_quem_le_o_que_ele_grava() -> None:
+    """Outro RAPA_DOMINIO ou outra imagem recriam o preparar; quem lê o domínio, o Caddyfile
+    ou os segredos na partida é reiniciado junto (depends_on com restart, Compose 2.17+)."""
+    for servico in ("rapa", "keycloak", "caddy"):
+        preparar = _servico(servico)["depends_on"]["preparar"]
+        assert preparar == {"condition": "service_completed_successfully", "restart": True}
+    assert _servico("banco")["depends_on"]["preparar"]["condition"] == (
+        "service_completed_successfully"
+    )
+    teste = _servico("banco")["healthcheck"]["test"]
+    # Por TCP: o servidor temporário da primeira inicialização do postgres só ouve o socket.
+    assert "pg_isready -h 127.0.0.1" in teste[1]
+    assert "conecta()" in _arquivo("preparar_banco.py")

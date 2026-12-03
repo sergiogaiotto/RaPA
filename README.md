@@ -140,7 +140,7 @@ Os arquivos de entrada (para robôs que enviam arquivos) ficam em `RAPA_PASTA_AR
 
 ## Instalar numa VPS
 
-Para uma máquina só (por exemplo, o Gerenciador Docker da Hostinger), o [docker-compose.yml](docker-compose.yml) da raiz sobe o RaPA, o PostgreSQL, o Keycloak e o Caddy (HTTPS) sem nenhuma variável obrigatória: o endereço público é o hostname da VPS (ou `RAPA_DOMINIO`) e as senhas são sorteadas na primeira subida. A imagem (`ghcr.io/sergiogaiotto/rapa-vps`, de [deploy/vps/Dockerfile](deploy/vps/Dockerfile)) é publicada pelo workflow `.github/workflows/imagem-vps.yml` a cada mudança no `main`. O passo a passo e o que essa forma deixa de fora (pods de uso único, OpenBao e S3) estão em [deploy/vps/README.md](deploy/vps/README.md).
+Para uma máquina só (por exemplo, o Gerenciador Docker da Hostinger), o [docker-compose.yml](docker-compose.yml) da raiz sobe o RaPA, o PostgreSQL, o Keycloak e o Caddy (HTTPS) sem nenhuma variável obrigatória: o endereço público é o hostname da VPS (ou `RAPA_DOMINIO`) e as senhas são sorteadas na primeira subida. A imagem (`ghcr.io/sergiogaiotto/rapa-vps`, de [deploy/vps/Dockerfile](deploy/vps/Dockerfile)) é publicada pelo workflow `.github/workflows/imagem-vps.yml` depois de cada CI verde no `main` e toda semana, com as correções de segurança. O passo a passo e o que essa forma deixa de fora (pods de uso único, OpenBao e S3) estão em [deploy/vps/README.md](deploy/vps/README.md).
 
 ## Instalar no Kubernetes
 

@@ -34,11 +34,11 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "frontchannelLogout": true,
-      "redirectUris": ["https://${RAPA_DOMINIO}/auth/oidc/retorno"],
-      "webOrigins": ["https://${RAPA_DOMINIO}"],
+      "redirectUris": ["/auth/oidc/retorno"],
+      "webOrigins": ["+"],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "https://${RAPA_DOMINIO}/",
+        "post.logout.redirect.uris": "/",
         "access.token.lifespan": "300",
         "use.refresh.tokens": "true"
       },

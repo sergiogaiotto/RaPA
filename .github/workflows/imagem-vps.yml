@@ -2,39 +2,63 @@
 # Container Registry: ghcr.io/<dono>/rapa-vps:<ramo> e :sha-<commit>. É a imagem que o
 # docker-compose.yml da raiz baixa (RAPA_VERSAO escolhe a etiqueta; o padrão é main).
 #
+# Quando publica:
+# - depois de cada CI verde de um push ao main (o commit que o CI testou);
+# - toda segunda-feira, para o Chromium e o Debian da imagem receberem as correções de
+#   segurança (o Chromium roda sem o sandbox dele na VPS), só se o CI do commit passou;
+# - à mão (Actions → imagem-vps → Run workflow), no ramo escolhido.
+#
 # Separado do ci.yml de propósito: lá as imagens são só construídas e testadas, nunca
 # publicadas. Este é o único lugar com permissão de escrever no registro.
 name: imagem-vps
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    paths:
-      - src/**
-      - pyproject.toml
-      - uv.lock
-      - README.md
-      - LICENSE
-      - deploy/docker/**
-      - deploy/vps/**
-      - .github/workflows/imagem-vps.yml
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   packages: write
 
 concurrency:
-  group: imagem-vps-${{ github.ref }}
+  group: imagem-vps
   cancel-in-progress: false
 
 jobs:
   publicar:
     name: Publicar a imagem da VPS
+    # Do workflow_run, só o push ao main deste repositório (nunca um pull request de fork
+    # com um ramo chamado main) e só com o CI verde.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      REVISAO: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REVISAO }}
+      - name: Conferir que o CI deste commit passou
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          verdes=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$REVISAO&status=success&per_page=1" --jq .total_count)
+          if [ "$verdes" -eq 0 ]; then
+            echo "::error::O CI de $REVISAO não passou: nada publicado."
+            exit 1
+          fi
       - name: Entrar no GHCR
         uses: docker/login-action@v3
         with:
@@ -42,16 +66,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # O construtor padrão do Docker (BuildKit) enxerga a imagem de controle recém-construída
-      # como base da segunda.
+      # como base da segunda. --pull: a base e o Debian de hoje, com as correções.
       - name: Construir, conferir e publicar
         env:
-          REVISAO: ${{ github.sha }}
           FONTE: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
           imagem="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/rapa-vps"
           etiqueta="${GITHUB_REF_NAME//\//-}"
-          docker build -f deploy/docker/Dockerfile --target controle \
+          docker build --pull --no-cache -f deploy/docker/Dockerfile --target controle \
             --build-arg REVISAO="$REVISAO" --build-arg FONTE="$FONTE" -t rapa-controle .
           docker build --build-arg BASE=rapa-controle \
             --label org.opencontainers.image.source="$FONTE" \
@@ -66,6 +89,6 @@ jobs:
             python -m json.tool /etc/rapa/realm-rapa.json > /dev/null
             for c in setpriv tini chromium; do command -v "$c" > /dev/null; done
             test "$(setpriv --reuid=10001 --regid=10001 --clear-groups -- id -u)" = 10001
-            python -c "import psycopg, rapa.server, rapa.control.db.migrate"'
+            python -c "import psycopg, rapa.server, rapa.control.db.migrate, rapa.control.admin"'
           docker push --all-tags "$imagem"
           echo "Publicada: $imagem:$etiqueta (sha-${REVISAO::7})" >> "$GITHUB_STEP_SUMMARY"

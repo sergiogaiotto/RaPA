@@ -1,5 +1,5 @@
 # Roda a cada subida, como root, antes de tudo (serviço preparar do docker-compose.yml da raiz):
-# sorteia as senhas que faltam, cada uma nos volumes de quem a lê; decide o endereço público
+# sorteia as senhas que faltam, cada uma só nos volumes de quem a lê; decide o endereço público
 # (RAPA_DOMINIO ou o hostname da VPS); põe o Caddyfile e o realm do Keycloak nos volumes deles
 # e acerta o dono das pastas de dados.
 set -eu
@@ -18,19 +18,18 @@ garante() {
   done
 }
 garante postgres /segredos/banco
-garante dono /segredos/rapa
+# A senha do dono das tabelas só na migração (e nos comandos de dono): o rapa não a vê.
+garante dono /segredos/dono
+rm -f /segredos/rapa/dono
 garante app /segredos/rapa
 garante despachante /segredos/rapa
 garante webhooks /segredos/rapa
 garante oidc /segredos/rapa /segredos/keycloak
 garante keycloak /segredos/keycloak
+# A senha do admin do Keycloak (o usuário provisório do realm master).
 if [ ! -s /segredos/keycloak/admin ]; then
-  if [ -n "${RAPA_ADMIN_SENHA:-}" ]; then
-    printf '%s\n' "$RAPA_ADMIN_SENHA" > /segredos/keycloak/admin
-  else
-    sorteia > /segredos/keycloak/admin
-    echo "senha do admin do Keycloak sorteada"
-  fi
+  sorteia > /segredos/keycloak/admin
+  echo "senha do admin do Keycloak sorteada"
 fi
 chmod 0755 /segredos/*
 chmod 0444 /segredos/*/*
@@ -53,7 +52,8 @@ fi
 printf '%s\n' "$dominio" > /publico/dominio
 chmod 0755 /publico /importacao
 chmod 0444 /publico/dominio
-# O Caddyfile e o realm vêm da imagem: a cada versão nova, os volumes recebem os dela.
+# O Caddyfile e o realm vêm da imagem. O Caddy relê o Caddyfile quando é reiniciado (o compose
+# o reinicia quando o preparar muda); o Keycloak só importa o realm se ele ainda não existe.
 install -m 0444 /etc/rapa/Caddyfile /publico/Caddyfile
 install -m 0444 /etc/rapa/realm-rapa.json /importacao/realm-rapa.json
 

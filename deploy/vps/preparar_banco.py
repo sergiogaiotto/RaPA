@@ -3,12 +3,13 @@
 Cria o que falta e reacerta as senhas a cada subida, com as senhas sorteadas pelo preparar.sh.
 """
 
+import time
 from pathlib import Path
 
 import psycopg
 from psycopg import sql
 
-PASTAS = {"postgres": "/segredos-banco", "keycloak": "/segredos-keycloak"}
+PASTAS = {"postgres": "/segredos-banco", "keycloak": "/segredos-keycloak", "dono": "/segredos-dono"}
 
 
 def senha(nome: str) -> str:
@@ -24,13 +25,27 @@ PAPEIS = (
 )
 BANCOS = (("rapa", "rapa_owner"), ("keycloak", "keycloak"))
 
-with psycopg.connect(
-    host="banco",
-    user="postgres",
-    password=senha("postgres"),
-    dbname="postgres",
-    autocommit=True,
-) as conn:
+
+def conecta() -> psycopg.Connection:
+    """Conecta como postgres; na primeira subida o banco pode ainda estar se preparando."""
+    for tentativa in range(30):
+        try:
+            return psycopg.connect(
+                host="banco",
+                user="postgres",
+                password=senha("postgres"),
+                dbname="postgres",
+                autocommit=True,
+                connect_timeout=5,
+            )
+        except psycopg.OperationalError:
+            if tentativa == 29:
+                raise
+            time.sleep(2)
+    raise AssertionError("inalcançável")
+
+
+with conecta() as conn:
     for papel, arquivo, atributos in PAPEIS:
         existe = conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (papel,)).fetchone()
         verbo = "ALTER" if existe else "CREATE"

@@ -1,81 +1,96 @@
 # RaPA numa VPS (Docker Compose)
 
-`docker-compose.yml` sobe o RaPA inteiro numa máquina só, com HTTPS, a partir de um arquivo autocontido: a imagem é construída direto deste repositório no GitHub, e os scripts, o realm do Keycloak e o Caddyfile vão embutidos. Serve para o Gerenciador Docker da Hostinger (Compose a partir de URL) ou para qualquer VPS com Docker e Compose 2.23 ou mais novo.
+O [`docker-compose.yml`](../../docker-compose.yml) da raiz do repositório sobe o RaPA inteiro numa máquina só, com HTTPS, sem nenhuma variável obrigatória e só com imagens prontas: nada é construído na VPS. Serve para o Gerenciador Docker da Hostinger (Compose a partir de URL) ou para qualquer VPS com Docker e o Compose v2.
 
 | Serviço | O que faz |
 | --- | --- |
-| `preparar` | Gera as senhas internas no volume `segredos` (só na primeira subida) e acerta o dono das pastas de dados. Roda e sai. |
+| `preparar` | A cada subida: decide o endereço público (`RAPA_DOMINIO` ou o hostname da VPS), sorteia as senhas que faltam (cada uma só no volume de quem a lê), põe o Caddyfile e o realm do Keycloak nos volumes deles e acerta o dono das pastas de dados. Roda e sai. |
 | `banco` (`rapa-banco`) | PostgreSQL 18 com os bancos `rapa` e `keycloak`. |
 | `migracao` | Cria ou acerta os papéis `rapa_owner`, `rapa_app`, `rapa_dispatcher` e `keycloak` e aplica as migrações do RaPA. Roda e sai. |
-| `rapa` (`rapa`) | `python -m rapa.server`: interface, REST (`/v1`), MCP (`/mcp`) e despachante, com as execuções e as gravações num Chromium dentro do próprio contêiner. |
+| `rapa` (`rapa`) | `python -m rapa.server`: interface, REST (`/v1`), MCP (`/mcp`) e despachante, com as execuções e as gravações num Chromium dentro do próprio contêiner. Roda como o usuário 10001, sem nenhuma capacidade. |
 | `keycloak` (`rapa-keycloak`) | Login e tokens, em `https://DOMINIO/sso` (console em `/sso/admin`). |
 | `caddy` | HTTPS automático (Let's Encrypt) nas portas 80 e 443. |
+
+## A imagem
+
+`preparar`, `migracao` e `rapa` usam `ghcr.io/sergiogaiotto/rapa-vps`: a imagem de controle (`deploy/docker/Dockerfile`) com os scripts, o Caddyfile e o realm desta pasta ([Dockerfile](Dockerfile)). O workflow [`.github/workflows/imagem-vps.yml`](../../.github/workflows/imagem-vps.yml) a constrói, confere e publica a cada mudança no `main` (e quando rodado à mão em **Actions** → **imagem-vps** → **Run workflow**), com as etiquetas `main` e `sha-<commit>`.
+
+Na primeira publicação, confira em `https://github.com/sergiogaiotto/RaPA/pkgs/container/rapa-vps` que o pacote é público. Se estiver privado: **Package settings** → **Change visibility** → **Public**. Uma imagem privada a VPS não consegue baixar.
 
 ## Requisitos
 
 - VPS com Docker. Na Hostinger, o sistema com Docker (o Gerenciador Docker aparece no painel da VPS).
 - 4 GB de memória no mínimo (8 GB recomendados: Chromium, Keycloak e PostgreSQL juntos) e 20 GB de disco livres.
 - Portas 80 e 443 livres na VPS (nenhum outro proxy ou site ocupando).
-- Um nome DNS apontando para o IP da VPS: um subdomínio seu com registro **A** (por exemplo `rapa.suaempresa.com.br`) ou o nome que a Hostinger dá à VPS (`srvNNNNNN.hstgr.cloud`, na Visão geral da VPS). Sem isso, o Caddy não consegue o certificado e o login não funciona.
+- Um nome DNS que aponte para o IP da VPS. Na Hostinger, o próprio hostname da VPS (`srvNNNNNN.hstgr.cloud`, na Visão geral) já serve e é o padrão. Para um subdomínio seu, crie o registro **A** (por exemplo `rapa.suaempresa.com.br`) e defina `RAPA_DOMINIO`. Sem DNS, o Caddy não consegue o certificado e o login não funciona.
 
-## Variáveis
+## Variáveis (todas opcionais)
 
-| Variável | Obrigatória | O que é |
-| --- | --- | --- |
-| `RAPA_DOMINIO` | sim | O nome DNS acima, sem `https://` e sem barra. |
-| `RAPA_ADMIN_SENHA` | sim | Senha do usuário `admin` do console do Keycloak. Use uma senha forte. |
-| `RAPA_VERSAO` | não | Ramo ou tag do repositório de onde a imagem é construída (padrão `main`). |
-| `RAPA_CONCORRENCIA` | não | Execuções de robôs ao mesmo tempo (padrão 2). |
-| `RAPA_SESSOES_POR_EMPRESA`, `RAPA_SESSOES_MAX` | não | Gravações abertas ao mesmo tempo por empresa (padrão 1) e no total (padrão 2). |
-| `RAPA_DOCS_API` | não | `1` liga o Swagger em `/v1/docs` (padrão 0). |
+| Variável | O que é |
+| --- | --- |
+| `RAPA_DOMINIO` | Outro nome DNS para o endereço público, sem `https://` e sem barra (padrão: o hostname da VPS). |
+| `RAPA_ADMIN_SENHA` | Senha inicial do `admin` do console do Keycloak. Só vale na primeira subida; sem ela, a senha é sorteada. |
+| `RAPA_VERSAO` | Etiqueta da imagem (padrão `main`; `sha-<commit>` fixa uma versão). |
+| `RAPA_CONCORRENCIA` | Execuções de robôs ao mesmo tempo (padrão 2). |
+| `RAPA_SESSOES_POR_EMPRESA`, `RAPA_SESSOES_MAX` | Gravações abertas ao mesmo tempo por empresa (padrão 1) e no total (padrão 2). |
+| `RAPA_DOCS_API` | `1` liga o Swagger em `/v1/docs` (padrão 0). |
 
-As demais senhas (banco, papéis, segredo do cliente OIDC, chave dos webhooks) são geradas sozinhas na primeira subida e ficam no volume `segredos`. Não apague esse volume sem apagar também o volume `banco`: as senhas do banco e do Keycloak nasceram dele.
+As senhas internas (banco, papéis, segredo do cliente OIDC, chave dos webhooks) são sorteadas na primeira subida e ficam nos volumes `segredos_banco`, `segredos_rapa` e `segredos_keycloak`. Não apague esses volumes sem apagar também o volume `banco`: as senhas do banco e do Keycloak nasceram deles.
+
+O endereço público é decidido de novo a cada subida. Se você usa `RAPA_DOMINIO`, ela tem de estar em todas as subidas (no painel da Hostinger, fica guardada no `.env` do projeto); sem ela, o endereço volta a ser o hostname.
 
 ## 1. Publicar pelo Gerenciador Docker da Hostinger
 
-1. Aponte o DNS (registro A do domínio para o IP da VPS) e espere propagar, ou use o `srvNNNNNN.hstgr.cloud`.
-2. Painel da VPS → **Gerenciador Docker** → **Compose** → **URL**. Cole:
+1. Confira que a imagem está publicada e pública (seção "A imagem").
+2. Se uma tentativa anterior falhou, apague o projeto dela na lista do Gerenciador Docker.
+3. Painel da VPS → **Gerenciador Docker** → **Compose** → **URL**. Cole o endereço do arquivo cru:
 
    ```
-   https://github.com/sergiogaiotto/RaPA/blob/main/deploy/vps/docker-compose.yml
+   https://raw.githubusercontent.com/sergiogaiotto/RaPA/main/docker-compose.yml
    ```
 
-   Se o painel recusar o link do GitHub, use o arquivo cru: `https://raw.githubusercontent.com/sergiogaiotto/RaPA/main/deploy/vps/docker-compose.yml`.
-3. **Nome do projeto**: `rapa`. O aviso "expected string to have >=3 characters" aparece enquanto o campo está sendo digitado; com o URL preenchido, `rapa` vale. Se insistir, use `rapa-vps`.
-4. Nas variáveis de ambiente do projeto, defina `RAPA_DOMINIO` e `RAPA_ADMIN_SENHA` (e as opcionais que quiser).
-5. **Implantar**. A primeira subida demora de 5 a 15 minutos: a imagem do RaPA é construída na VPS (Python, dependências, Chromium e ffmpeg do Debian).
-
-Se o painel não oferecer as variáveis de ambiente, abra o **Console web** da VPS, ache a pasta do projeto pela coluna CONFIG FILES de `docker compose ls`, crie nela o arquivo `.env` e suba de novo:
-
-```bash
-docker compose ls
-```
-
-```bash
-cd /docker/rapa && printf 'RAPA_DOMINIO=rapa.suaempresa.com.br\nRAPA_ADMIN_SENHA=TROQUE-ESTA-SENHA\n' > .env && chmod 600 .env
-```
-
-```bash
-docker compose up -d
-```
-
-(Troque `/docker/rapa` pela pasta que `docker compose ls` mostrar.)
+   O link `https://github.com/.../blob/...` é uma página HTML, não o YAML. Outra forma: **Compose manual**, colando o conteúdo do `docker-compose.yml`.
+4. **Nome do projeto**: de 3 a 64 caracteres, só letras, números, `-` e `_` (por exemplo `rapa_rpa`).
+5. **Implantar**. A primeira subida baixa as imagens e leva alguns minutos.
+6. Opcional: para um domínio seu, abra o projeto → **Gerenciar** → **Variáveis de ambiente (.env)**, defina `RAPA_DOMINIO` e use **Salvar e implantar**.
 
 ### Fora da Hostinger
 
-Em qualquer VPS com Docker, na mesma pasta do `docker-compose.yml` e do `.env`:
+Em qualquer VPS com Docker, numa pasta vazia:
 
 ```bash
-docker compose up -d
+curl -fsSLO https://raw.githubusercontent.com/sergiogaiotto/RaPA/main/docker-compose.yml
+```
+
+Para um domínio seu (o `.env` mantém o valor nas próximas subidas):
+
+```bash
+printf 'RAPA_DOMINIO=rapa.suaempresa.com.br\n' > .env
+```
+
+```bash
+docker compose -p rapa up -d
 ```
 
 ## 2. Conferir
 
 ```bash
-docker ps --format 'table {{.Names}}\t{{.Status}}'
+docker ps -a --format 'table {{.Names}}\t{{.Status}}'
 ```
 
-`rapa` deve ficar `healthy`, `rapa-banco` `healthy` e `rapa-keycloak` e o `caddy` `Up`; `preparar` e `migracao` saem com `Exited (0)`. Os logs:
+`rapa` e `rapa-banco` devem ficar `healthy`, `rapa-keycloak` e o `caddy` `Up`; `preparar` e `migracao` saem com `Exited (0)`. O log do `preparar` diz o endereço público (troque `rapa_rpa` pelo nome do projeto):
+
+```bash
+docker logs rapa_rpa-preparar-1
+```
+
+A senha do `admin` do Keycloak:
+
+```bash
+docker exec rapa-keycloak cat /segredos/admin
+```
+
+Abra `https://DOMINIO/saude`: responde `{"estado":"ok",...}`. Os logs:
 
 ```bash
 docker logs --tail 50 rapa
@@ -85,11 +100,9 @@ docker logs --tail 50 rapa
 docker logs --tail 50 rapa-keycloak
 ```
 
-Abra `https://DOMINIO/saude`: responde `{"estado":"ok",...}`.
-
 ## 3. Primeiro acesso: a organização no Keycloak
 
-A empresa de cada pessoa vem da Organização dela no Keycloak; os papéis vêm do banco do RaPA. Em `https://DOMINIO/sso/admin`, entre com `admin` e `RAPA_ADMIN_SENHA` e troque para o realm **rapa** (seletor no alto, à esquerda).
+A empresa de cada pessoa vem da Organização dela no Keycloak; os papéis vêm do banco do RaPA. Em `https://DOMINIO/sso/admin`, entre com `admin` e a senha acima e troque para o realm **rapa** (seletor no alto, à esquerda).
 
 1. **Organizations** → **Create organization**: nome (por exemplo `Minha Empresa`), **Alias** (por exemplo `minha-empresa`; é por ele que o RaPA liga a empresa) e o domínio dos e-mails (por exemplo `suaempresa.com.br`).
 2. **Users** → **Create new user**: usuário, e-mail, nome e sobrenome, **Email verified** ligado → **Create**. Na aba **Credentials** → **Set password**, com **Temporary** desligado. Copie o **ID** do usuário (o `sub`).
@@ -100,7 +113,7 @@ O login pede o usuário (ou e-mail) numa tela e a senha na seguinte: é o fluxo 
 
 ## 4. A empresa no RaPA
 
-No **Console web** da VPS, com o ID copiado no passo 3.2:
+No **Console web** da VPS (ou por SSH), com o ID copiado no passo 3.2:
 
 ```bash
 docker exec rapa sh /etc/rapa/ambiente.sh python -m rapa.control.admin empresa criar "Minha Empresa" --organizacao minha-empresa --admin ID_DO_USUARIO --nome-admin "Nome da pessoa" --area "Fiscal" --vagas 2 --por admin
@@ -116,29 +129,31 @@ Os tokens da REST (`/v1`) e do MCP (`/mcp`) são os do Keycloak, com a audiênci
 
 ## Atualizar
 
-A imagem é reconstruída do ramo de `RAPA_VERSAO` a cada subida (`pull_policy: build`). Pelo painel, use **Reimplantar**; pelo console, na pasta do projeto:
+Cada mudança no `main` publica uma imagem nova com a etiqueta `main`. Na Hostinger, use **Atualizar** no projeto (baixa as imagens de novo e recria os contêineres). Pelo console, na pasta do projeto (na Hostinger, `/docker/<projeto>`):
 
 ```bash
-docker compose up -d --build
+docker compose pull
 ```
 
-A migração do banco roda sozinha antes de o RaPA subir.
+```bash
+docker compose up -d
+```
+
+A migração do banco roda sozinha antes de o RaPA subir. O painel guarda o compose importado: se o próprio `docker-compose.yml` mudar, cole o novo no editor do projeto e use **Salvar e implantar**.
 
 ## Backup
 
-O que importa está em dois volumes: o banco (`rapa-banco`) e os artefatos das execuções (volume `dados`). Um dump completo (RaPA e Keycloak):
+O que importa está nos volumes: o banco (`banco`), os artefatos das execuções (`dados`) e as senhas internas (`segredos_banco`, `segredos_rapa` e `segredos_keycloak`). Um dump completo (RaPA e Keycloak):
 
 ```bash
 docker exec rapa-banco pg_dumpall -U postgres | gzip > rapa-$(date +%F).sql.gz
 ```
 
-Guarde também o volume `segredos` (as senhas internas), por exemplo com:
+As senhas internas (troque `rapa_rpa` pelo nome do projeto; `docker volume ls` mostra os volumes):
 
 ```bash
-docker run --rm -v rapa_segredos:/s:ro -v "$PWD":/b alpine tar czf /b/rapa-segredos-$(date +%F).tgz -C /s .
+docker run --rm --user 0:0 --entrypoint tar -v rapa_rpa_segredos_banco:/s/banco:ro -v rapa_rpa_segredos_rapa:/s/rapa:ro -v rapa_rpa_segredos_keycloak:/s/keycloak:ro -v "$PWD":/b ghcr.io/sergiogaiotto/rapa-vps:main czf /b/rapa-segredos-$(date +%F).tgz -C /s .
 ```
-
-(O nome do volume leva o nome do projeto na frente; confira com `docker volume ls`.)
 
 ## O que muda em relação ao Kubernetes
 
@@ -152,8 +167,17 @@ O hub de LLM também fica desligado: a revisão da gravação e o conserto mostr
 
 ## Problemas comuns
 
+- **"Docker project not found" ou "Implantação falhou"** ao implantar pelo painel: nenhum contêiner chegou a subir. O motivo está no log do painel (troque `rapa_rpa` pelo nome do projeto):
+
+  ```bash
+  cat /docker/rapa_rpa/.build.log
+  ```
+
+  As causas conhecidas: o link `github.com/.../blob/...` em vez do arquivo cru; a imagem `rapa-vps` ainda não publicada ou privada (`denied`, `unauthorized` ou `manifest unknown` no log); um compose com mais de 8192 caracteres, variáveis obrigatórias, `name:` no topo ou `build:` (o deste repositório não tem nada disso); um projeto anterior com o mesmo nome em estado quebrado (apague e recrie).
+- **"Too small: expected string to have >=3 characters"** no nome do projeto: o nome precisa de pelo menos 3 caracteres.
+- **`preparar` sai com "ERRO: endereço público inválido"**: o hostname da VPS não é um nome DNS completo. Defina `RAPA_DOMINIO` e implante de novo.
 - **O site não abre ou o certificado falha**: o DNS ainda não aponta para a VPS, ou outra coisa ocupa as portas 80 e 443. `docker logs <contêiner do caddy>` mostra o motivo.
 - **"Sua conta não tem acesso ao RaPA"** depois do login: a pessoa não é membro da organização (passo 3.3), ou a empresa não foi criada no RaPA com `--organizacao` igual ao alias (passo 4), ou foi criada há menos de 60 segundos. Pela REST, o mesmo caso responde "o token não informa a empresa do usuário" quando falta a organização.
 - **"O provedor de identidade não confirmou o login"**: o RaPA não alcançou o Keycloak pelo endereço público (certificado ainda não emitido, ou o Keycloak ainda subindo). Veja `docker logs rapa-keycloak` e o log do Caddy.
-- **`migracao` sai com erro de senha do `postgres`**: o volume `segredos` foi apagado e o `banco` não. Restaure o backup dos segredos ou apague os dois volumes (perde os dados).
-- **Mudar o domínio depois**: o realm já foi importado com o domínio antigo. No console do Keycloak, em Clients → `rapa-interface`, troque os **Valid redirect URIs**, **Web origins** e **Valid post logout redirect URIs** para o domínio novo.
+- **`migracao` sai com erro de senha do `postgres`**: os volumes de segredos foram apagados e o `banco` não. Restaure o backup dos segredos ou apague todos esses volumes (perde os dados).
+- **Mudar o domínio depois**: o realm já foi importado com o domínio antigo. Depois de mudar `RAPA_DOMINIO`, no console do Keycloak, em Clients → `rapa-interface`, troque os **Valid redirect URIs**, **Web origins** e **Valid post logout redirect URIs** para o domínio novo.

@@ -1,0 +1,65 @@
+# Roda a cada subida, como root, antes de tudo (serviço preparar do docker-compose.yml da raiz):
+# sorteia as senhas que faltam, cada uma nos volumes de quem a lê; decide o endereço público
+# (RAPA_DOMINIO ou o hostname da VPS); põe o Caddyfile e o realm do Keycloak nos volumes deles
+# e acerta o dono das pastas de dados.
+set -eu
+umask 022
+sorteia() { python -c 'import secrets; print(secrets.token_hex(32))'; }
+# Um segredo nos volumes de quem o lê; sorteado só se não existir em nenhum.
+garante() {
+  nome=$1; shift
+  valor=
+  for pasta in "$@"; do
+    if [ -s "$pasta/$nome" ]; then valor=$(cat "$pasta/$nome"); break; fi
+  done
+  if [ -z "$valor" ]; then valor=$(sorteia); echo "segredo $nome sorteado"; fi
+  for pasta in "$@"; do
+    [ -s "$pasta/$nome" ] || printf '%s\n' "$valor" > "$pasta/$nome"
+  done
+}
+garante postgres /segredos/banco
+garante dono /segredos/rapa
+garante app /segredos/rapa
+garante despachante /segredos/rapa
+garante webhooks /segredos/rapa
+garante oidc /segredos/rapa /segredos/keycloak
+garante keycloak /segredos/keycloak
+if [ ! -s /segredos/keycloak/admin ]; then
+  if [ -n "${RAPA_ADMIN_SENHA:-}" ]; then
+    printf '%s\n' "$RAPA_ADMIN_SENHA" > /segredos/keycloak/admin
+  else
+    sorteia > /segredos/keycloak/admin
+    echo "senha do admin do Keycloak sorteada"
+  fi
+fi
+chmod 0755 /segredos/*
+chmod 0444 /segredos/*/*
+
+# O endereço público: RAPA_DOMINIO ou o hostname da VPS.
+dominio=${RAPA_DOMINIO:-}
+origem=RAPA_DOMINIO
+if [ -z "$dominio" ]; then
+  dominio=$(cat /host/hostname 2>/dev/null || true)
+  origem="hostname da VPS"
+fi
+dominio=$(printf '%s' "$dominio" | tr -d '[:space:]' | tr 'A-Z' 'a-z' |
+  sed -e 's#^https\?://##' -e 's#[/:].*$##' -e 's#\.$##')
+if ! printf '%s' "$dominio" |
+  grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$'; then
+  echo "ERRO: endereço público inválido ou ausente ('$dominio', de $origem)." >&2
+  echo "Defina RAPA_DOMINIO com o nome DNS que aponta para esta VPS e suba de novo." >&2
+  exit 1
+fi
+printf '%s\n' "$dominio" > /publico/dominio
+chmod 0755 /publico /importacao
+chmod 0444 /publico/dominio
+# O Caddyfile e o realm vêm da imagem: a cada versão nova, os volumes recebem os dela.
+install -m 0444 /etc/rapa/Caddyfile /publico/Caddyfile
+install -m 0444 /etc/rapa/realm-rapa.json /importacao/realm-rapa.json
+
+mkdir -p /dados/trabalho /dados/artefatos /dados/arquivos /dados/sessoes
+chown 10001:10001 /dados /dados/trabalho /dados/artefatos /dados/arquivos /dados/sessoes
+
+echo "RaPA: https://$dominio (endereço de $origem)"
+echo "Keycloak: https://$dominio/sso/admin, usuário admin;" \
+  "senha: docker exec rapa-keycloak cat /segredos/admin"

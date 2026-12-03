@@ -1,0 +1,71 @@
+# Publica a imagem da VPS (deploy/vps/Dockerfile, sobre a imagem de controle) no GitHub
+# Container Registry: ghcr.io/<dono>/rapa-vps:<ramo> e :sha-<commit>. É a imagem que o
+# docker-compose.yml da raiz baixa (RAPA_VERSAO escolhe a etiqueta; o padrão é main).
+#
+# Separado do ci.yml de propósito: lá as imagens são só construídas e testadas, nunca
+# publicadas. Este é o único lugar com permissão de escrever no registro.
+name: imagem-vps
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - pyproject.toml
+      - uv.lock
+      - README.md
+      - LICENSE
+      - deploy/docker/**
+      - deploy/vps/**
+      - .github/workflows/imagem-vps.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: imagem-vps-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    name: Publicar a imagem da VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Entrar no GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # O construtor padrão do Docker (BuildKit) enxerga a imagem de controle recém-construída
+      # como base da segunda.
+      - name: Construir, conferir e publicar
+        env:
+          REVISAO: ${{ github.sha }}
+          FONTE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          imagem="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/rapa-vps"
+          etiqueta="${GITHUB_REF_NAME//\//-}"
+          docker build -f deploy/docker/Dockerfile --target controle \
+            --build-arg REVISAO="$REVISAO" --build-arg FONTE="$FONTE" -t rapa-controle .
+          docker build --build-arg BASE=rapa-controle \
+            --label org.opencontainers.image.source="$FONTE" \
+            --label org.opencontainers.image.revision="$REVISAO" \
+            -t "$imagem:$etiqueta" -t "$imagem:sha-${REVISAO::7}" deploy/vps
+          docker run --rm --user 0:0 --entrypoint /bin/sh "$imagem:$etiqueta" -c '
+            set -eu
+            for f in preparar.sh ambiente.sh migrar.sh preparar_banco.py Caddyfile realm-rapa.json; do
+              test -s "/etc/rapa/$f"
+            done
+            sh -n /etc/rapa/preparar.sh && sh -n /etc/rapa/ambiente.sh && sh -n /etc/rapa/migrar.sh
+            python -m json.tool /etc/rapa/realm-rapa.json > /dev/null
+            for c in setpriv tini chromium; do command -v "$c" > /dev/null; done
+            test "$(setpriv --reuid=10001 --regid=10001 --clear-groups -- id -u)" = 10001
+            python -c "import psycopg, rapa.server, rapa.control.db.migrate"'
+          docker push --all-tags "$imagem"
+          echo "Publicada: $imagem:$etiqueta (sha-${REVISAO::7})" >> "$GITHUB_STEP_SUMMARY"

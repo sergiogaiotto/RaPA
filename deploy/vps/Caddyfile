@@ -1,0 +1,12 @@
+# HTTPS automático para o endereço público (o preparar.sh copia este arquivo para o volume
+# publico; o Caddy lê RAPA_DOMINIO de /publico/dominio).
+{$RAPA_DOMINIO} {
+  encode zstd gzip
+  # Keycloak: login, tokens e o console de administração (/sso/admin).
+  handle /sso/* {
+    reverse_proxy keycloak:8080
+  }
+  handle {
+    reverse_proxy rapa:8000
+  }
+}

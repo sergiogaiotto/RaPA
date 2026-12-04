@@ -80,7 +80,7 @@ RAPA_DOMINIO=vps.suaempresa.com.br
 RAPA_PORTA_HTTP=8082
 ```
 
-Depois, **Salvar e implantar**. Num projeto novo, se o painel só deixar definir o `.env` depois da primeira implantação, ela falha no `caddy` (as portas 80 e 443 estão ocupadas); defina as variáveis e implante de novo.
+Depois, **Salvar e implantar**. Num projeto novo, se o painel só deixar definir o `.env` depois da primeira implantação, ela falha no `caddy` (as portas 80 e 443 estão ocupadas) ou, se o hostname da VPS não for um nome DNS completo (`cat /etc/hostname` mostra só `vps`, por exemplo), já no `preparar`, com "ERRO: endereço público inválido"; nos dois casos, defina as variáveis e implante de novo.
 
 O endereço passa a ser `http://vps.suaempresa.com.br:8082`, e o `caddy` publica só a porta 8082. Confira no log do `preparar` as linhas `RaPA: http://vps.suaempresa.com.br:8082` e `AVISO: sem HTTPS`; se ele mostrar `https://`, o compose ou a imagem são anteriores a esta versão. `RAPA_DOMINIO` é o nome que aponta para a VPS, ou o IP dela; sem ela, vale o hostname da VPS, se for um nome DNS completo. Ela leva só o nome: a porta vem de `RAPA_PORTA_HTTP`, que o Compose lê antes de tudo para publicar a porta. Se a VPS tem firewall (na Hostinger, **Segurança** → **Firewall** no painel da VPS), libere a porta.
 
@@ -292,7 +292,7 @@ O hub de LLM também fica desligado: a revisão da gravação e o conserto mostr
 
   Se ele disser que o `preparar` ou a `migracao` não terminou com sucesso, o motivo está no log do contêiner: `docker logs rapa_rpa-preparar-1` ou `docker logs rapa_rpa-migracao-1`. As outras causas conhecidas: o link `github.com/.../blob/...` em vez do arquivo cru; a imagem `rapa-vps` ainda não publicada ou privada (`denied`, `unauthorized` ou `manifest unknown` no log); um compose com mais de 8192 caracteres, variáveis obrigatórias, `name:` no topo ou `build:` (o deste repositório não tem nada disso); um projeto anterior com o mesmo nome em estado quebrado (apague e recrie).
 - **"Too small: expected string to have >=3 characters"** no nome do projeto: o nome precisa de pelo menos 3 caracteres.
-- **`preparar` sai com "ERRO: endereço público inválido"**: o hostname da VPS não é um nome DNS completo, ou o `RAPA_DOMINIO` não é um (um IP só serve com `RAPA_PORTA_HTTP`). Defina um `RAPA_DOMINIO` válido e implante de novo.
+- **`preparar` sai com "ERRO: endereço público inválido"**: o hostname da VPS não é um nome DNS completo (`cat /etc/hostname`; um nome curto como `vps` não serve), ou o `RAPA_DOMINIO` não é um (um IP só serve com `RAPA_PORTA_HTTP`). Defina um `RAPA_DOMINIO` válido e implante de novo. O painel só diz `service "preparar" didn't complete successfully: exit 1`; o motivo está em `docker logs <projeto>-preparar-1`.
 - **`preparar` sai com "ERRO: RAPA_DOMINIO (...) pede outro esquema ou outra porta que RAPA_PORTA_HTTP"**: com `RAPA_PORTA_HTTP`, o `RAPA_DOMINIO` tem `https://` ou outra porta. Deixe em `RAPA_DOMINIO` só o nome.
 - **O log do `preparar` diz "AVISO: o esquema e a porta de RAPA_DOMINIO (...) ficam de fora"**: sem `RAPA_PORTA_HTTP`, o endereço é sempre `https://nome` nas portas 80 e 443. Para `http://` numa porta, defina `RAPA_PORTA_HTTP` (seção "Numa porta, sem HTTPS").
 - **O log do `preparar` diz "AVISO: o docker-compose.yml deste projeto é anterior ao RAPA_PORTA_HTTP"**: o projeto guarda um compose antigo. Sem `RAPA_PORTA_HTTP`, nada muda; para usá-la, troque o compose (seção "Numa porta, sem HTTPS").

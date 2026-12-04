@@ -326,12 +326,16 @@ class DevTokenVerifier(StaticTokenVerifier):
 # ---------------------------------------------------------------------------
 
 
+_SERVICE_NAME = re.compile(r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
 def _check_url(value: str, what: str) -> str:
     parts = urlsplit(value)
     host = (parts.hostname or "").lower()
-    # Um nome sem ponto (o serviço "keycloak" do Compose) só existe na rede interna dos
-    # contêineres: as chaves não passam pela internet.
-    internal = "." not in host and ":" not in host
+    # Um nome de um rótulo só, começando por letra (o serviço "keycloak" do Compose da VPS):
+    # um nome da rede interna dos contêineres ou do domínio de busca da máquina, não da
+    # internet. Começar por letra recusa os IPs escritos como um número (3405803783, 0xcb007107).
+    internal = _SERVICE_NAME.fullmatch(host) is not None
     local = internal or host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".test")
     if not host or not (parts.scheme == "https" or (parts.scheme == "http" and local)):
         raise ValueError(f"{what} precisa usar https")

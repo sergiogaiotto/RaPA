@@ -352,7 +352,16 @@ def test_settings_refuse_weak_configuration() -> None:
         JwtSettings(issuer=ISSUER, audience=AUDIENCE, jwks_url=JWKS_URL, algorithms={"HS256"})
     with pytest.raises(ValidationError):
         JwtSettings(issuer=ISSUER, audience=AUDIENCE, jwks_url="http://sso.exemplo.com/certs")
-    for publico in ("http://10.0.0.5:8080/certs", "http://[fd00::5]:8080/certs", "ftp://sso/c"):
+    # Endereços que não são um nome de serviço interno, inclusive IPs escritos como um número.
+    for publico in (
+        "http://10.0.0.5:8080/certs",
+        "http://[fd00::5]:8080/certs",
+        "http://167772165:8080/certs",
+        "http://0xcb007107/certs",
+        "http://3405803783/certs",
+        "http://-sso/certs",
+        "ftp://sso/c",
+    ):
         with pytest.raises(ValidationError):
             JwtSettings(issuer=ISSUER, audience=AUDIENCE, jwks_url=publico)
     local = JwtSettings(issuer=ISSUER, audience=AUDIENCE, jwks_url="http://localhost:8080/c")

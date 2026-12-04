@@ -50,23 +50,23 @@ if [ -n "$porta" ] && { ! printf '%s' "$porta" | grep -Eq '^[1-9][0-9]{0,4}$' ||
 fi
 bruto=$(printf '%s' "$dominio" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
 dominio=$(printf '%s' "$bruto" | sed -e 's#^https\?://##' -e 's#[/:].*$##' -e 's#\.$##')
-# Um esquema ou uma porta em RAPA_DOMINIO têm de bater com o modo: a porta publicada vem de
-# RAPA_PORTA_HTTP (o Compose a lê antes do preparar rodar).
+# Um esquema ou uma porta em RAPA_DOMINIO: a porta publicada vem de RAPA_PORTA_HTTP (o Compose
+# a lê antes do preparar rodar). No HTTPS ficam de fora, como sempre ficaram; com a porta, têm
+# de bater com ela.
 dada=$(printf '%s' "$bruto" | sed -n -e 's#^https\?://##' -e 's#^[^/:]*:\([^/]*\).*$#\1#p')
 case $bruto in
   http://*) esquema=http ;;
   https://*) esquema=https ;;
   *) esquema= ;;
 esac
-if [ -n "$porta" ]; then
-  esperada=$porta proibido=https
-else
-  esperada=443 proibido=http
+exemplo="RAPA_DOMINIO=vps.suaempresa.com.br e RAPA_PORTA_HTTP=8082"
+if [ -z "$porta" ] && { [ "$esquema" = http ] || [ "${dada:-443}" != 443 ]; }; then
+  echo "AVISO: o esquema e a porta de RAPA_DOMINIO ('$bruto') ficam de fora: o endereço é" \
+    "https://$dominio. Para http:// numa porta, defina RAPA_PORTA_HTTP ($exemplo)."
 fi
-if [ "$esquema" = "$proibido" ] || [ "${dada:-$esperada}" != "$esperada" ]; then
-  echo "ERRO: RAPA_DOMINIO ('$bruto') pede outro esquema ou outra porta." >&2
-  echo "Defina RAPA_DOMINIO só com o nome e, para http:// numa porta, RAPA_PORTA_HTTP com o" \
-    "número dela (por exemplo RAPA_DOMINIO=vps.suaempresa.com.br e RAPA_PORTA_HTTP=8082)." >&2
+if [ -n "$porta" ] && { [ "$esquema" = https ] || [ "${dada:-$porta}" != "$porta" ]; }; then
+  echo "ERRO: RAPA_DOMINIO ('$bruto') pede outro esquema ou outra porta que RAPA_PORTA_HTTP." >&2
+  echo "Defina RAPA_DOMINIO só com o nome e a porta em RAPA_PORTA_HTTP ($exemplo)." >&2
   exit 1
 fi
 ip='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
@@ -84,8 +84,13 @@ if [ -n "$porta" ]; then
 else
   endereco="https://$dominio"
 fi
-anterior=$(cat /publico/endereco 2>/dev/null || true)
-if [ -z "$anterior" ] && [ -s /publico/dominio ]; then
+# O endereço da subida anterior. Um preparar de antes do RAPA_PORTA_HTTP (uma RAPA_VERSAO
+# antiga) só grava o dominio: um endereco mais velho que ele não vale mais (o mesmo teste do
+# caddy e do keycloak no compose).
+anterior=
+if [ -s /publico/endereco ] && ! [ /publico/dominio -nt /publico/endereco ]; then
+  anterior=$(cat /publico/endereco)
+elif [ -s /publico/dominio ]; then
   anterior="https://$(cat /publico/dominio)"
 fi
 if [ -n "$anterior" ] && [ "$anterior" != "$endereco" ]; then
@@ -95,6 +100,8 @@ if [ -n "$anterior" ] && [ "$anterior" != "$endereco" ]; then
 fi
 printf '%s\n' "$dominio" > /publico/dominio
 printf '%s\n' "$endereco" > /publico/endereco
+# Os dois com a mesma hora: o endereco vale enquanto o dominio não for mais novo que ele.
+touch -r /publico/dominio /publico/endereco
 chmod 0755 /publico /importacao
 chmod 0444 /publico/dominio /publico/endereco
 # O Caddyfile e o realm vêm da imagem. O Caddy relê o Caddyfile quando é reiniciado (o compose
@@ -111,4 +118,9 @@ echo "Keycloak: $endereco/sso/admin, usuário admin;" \
 if [ -n "$porta" ]; then
   echo "AVISO: sem HTTPS. Senhas, cookies de sessão e as telas das gravações passam abertos" \
     "pela rede até a VPS."
+fi
+# O compose de antes do RAPA_PORTA_HTTP não a repassa (o deste repositório repassa, vazia).
+if [ -z "${RAPA_PORTA_HTTP+x}" ]; then
+  echo "AVISO: o docker-compose.yml deste projeto é anterior ao RAPA_PORTA_HTTP e não a repassa." \
+    "Para o RaPA em http:// numa porta, use o docker-compose.yml novo (deploy/vps/README.md)."
 fi

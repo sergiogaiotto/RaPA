@@ -2,8 +2,9 @@
 # A imagem da VPS (deploy/vps/Dockerfile, sobre a de controle), antes de qualquer publicação:
 # os arquivos de /etc/rapa e a sintaxe dos scripts, o realm, a descida para o 10001 com o
 # setpriv, as importações e o Chromium aberto de verdade pelo Playwright, como o serviço rapa o
-# usa: usuário 10001, sem capacidades, com RAPA_CHROMIUM_PATH e RAPA_ARGS_NAVEGADOR da imagem; e
-# o Caddyfile interpretado pelo Caddy do compose nos dois modos (https://nome e http://nome:porta).
+# usa: usuário 10001, sem capacidades, com RAPA_CHROMIUM_PATH e RAPA_ARGS_NAVEGADOR da imagem; o
+# Caddyfile interpretado pelo Caddy do compose nos dois modos (https://nome e http://nome:porta);
+# e a tela de login do realm no Keycloak do compose, com o tema da imagem.
 # Roda no job imagens do CI e no workflow imagem-vps.
 #
 # Uso: deploy/ci/testar-vps.sh rapa-vps:ci
@@ -19,7 +20,8 @@ como_root() {
 echo "::group::Arquivos, scripts e realm"
 como_root -c '
   set -eu
-  for f in preparar.sh ambiente.sh migrar.sh preparar_banco.py Caddyfile realm-rapa.json; do
+  for f in preparar.sh ambiente.sh migrar.sh preparar_banco.py Caddyfile realm-rapa.json \
+    tema-keycloak/login/theme.properties tema-keycloak/login/resources/css/rapa.css; do
     test -s "/etc/rapa/$f"
   done
   for s in preparar.sh ambiente.sh migrar.sh; do sh -n "/etc/rapa/$s"; done
@@ -92,6 +94,57 @@ for site in https://rapa.exemplo.com.br http://rapa.exemplo.com.br:8082; do
     caddy adapt --config /c/Caddyfile --adapter caddyfile |
     python3 -c "$conferir" "$site"
 done
+echo "::endgroup::"
+
+echo "::group::Tema de login no Keycloak do compose, com o realm da imagem"
+keycloak=$(sed -n 's/^ *image: *\(quay\.io\/keycloak\/keycloak:[^ ]*\) *$/\1/p' "$compose")
+mkdir "$pasta/tema" "$pasta/importacao"
+docker run --rm --entrypoint tar "$imagem" -C /etc/rapa/tema-keycloak -c . | tar -C "$pasta/tema" -x
+docker run --rm --entrypoint cat "$imagem" /etc/rapa/realm-rapa.json \
+  > "$pasta/importacao/realm-rapa.json"
+chmod -R a+rX "$pasta"
+kc=$(docker run -d -e KC_HTTP_RELATIVE_PATH=/sso -e RAPA_OIDC_SEGREDO=teste \
+  -v "$pasta/tema:/opt/keycloak/themes/rapa:ro" \
+  -v "$pasta/importacao:/opt/keycloak/data/import:ro" "$keycloak" start-dev --import-realm)
+trap 'docker rm -f "$kc" > /dev/null 2>&1 || true; rm -rf "$pasta"' EXIT
+# A tela de login do realm rapa (o fluxo da interface, com PKCE) e o CSS do tema que ela pede.
+docker run --rm -i --network "container:$kc" --entrypoint python "$imagem" - <<'PY'
+import re
+import time
+import urllib.request
+from urllib.parse import urlencode
+
+base = "http://127.0.0.1:8080/sso"
+for _ in range(180):
+    try:
+        urllib.request.urlopen(f"{base}/realms/rapa/.well-known/openid-configuration", timeout=5)
+        break
+    except OSError:
+        time.sleep(1)
+else:
+    raise SystemExit("o Keycloak não subiu")
+pedido = urlencode({
+    "client_id": "rapa-interface",
+    "redirect_uri": "http://127.0.0.1:8080/auth/oidc/retorno",
+    "response_type": "code",
+    "scope": "openid",
+    "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    "code_challenge_method": "S256",
+})
+pagina = urllib.request.urlopen(f"{base}/realms/rapa/protocol/openid-connect/auth?{pedido}")
+html = pagina.read().decode()
+assert 'id="kc-form-login"' in html, html[:2000]
+assert '<meta name="color-scheme" content="light">' in html
+(css,) = re.findall(r'href="(/sso/resources/[^"]+/login/rapa/css/rapa\.css)"', html)
+assert "/login/rapa/css/styles.css" in html
+tema = urllib.request.urlopen(f"http://127.0.0.1:8080{css}").read().decode()
+assert "#DC2626" in tema
+print("tela de login com o tema rapa:", css)
+PY
+if docker logs "$kc" 2>&1 | grep -E "Failed to find .* theme|Failed to process template"; then
+  echo "o Keycloak não carregou o tema" >&2
+  exit 1
+fi
 echo "::endgroup::"
 
 echo "imagem da VPS conferida: $imagem"

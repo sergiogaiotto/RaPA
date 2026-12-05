@@ -13,7 +13,7 @@ O [`docker-compose.yml`](../../docker-compose.yml) da raiz do repositório sobe 
 
 ## A imagem
 
-`preparar`, `migracao` e `rapa` usam `ghcr.io/sergiogaiotto/rapa-vps`: a imagem de controle (`deploy/docker/Dockerfile`) com os scripts, o Caddyfile e o realm desta pasta ([Dockerfile](Dockerfile)), só para x86_64. O workflow [`.github/workflows/imagem-vps.yml`](../../.github/workflows/imagem-vps.yml) a constrói, confere (arquivos, scripts e o Chromium aberto como no serviço) e publica:
+`preparar`, `migracao` e `rapa` usam `ghcr.io/sergiogaiotto/rapa-vps`: a imagem de controle (`deploy/docker/Dockerfile`) com os scripts, o Caddyfile, o realm e o tema da tela de login do Keycloak desta pasta ([Dockerfile](Dockerfile)), só para x86_64. O workflow [`.github/workflows/imagem-vps.yml`](../../.github/workflows/imagem-vps.yml) a constrói, confere (arquivos, scripts, o Chromium aberto como no serviço e a tela de login no Keycloak do compose) e publica:
 
 - depois de cada CI verde de um push ao `main` (o commit que o CI testou);
 - toda segunda-feira, com os pacotes do Debian e o Chromium do dia (as correções de segurança), se o CI do commit no `main` passou;
@@ -150,6 +150,8 @@ A empresa de cada pessoa vem da Organização dela no Keycloak; os papéis vêm 
 
 O login pede o usuário (ou e-mail) numa tela e a senha na seguinte: é o fluxo das Organizations do Keycloak 26. O realm não tem envio de e-mail configurado, então "esqueci a senha" fica desligado; a senha é trocada pelo console.
 
+A tela de login do realm `rapa` tem as cores do RaPA: é o tema `rapa` ([`tema-keycloak`](tema-keycloak)), o do Keycloak 26 com a paleta da interface, só no modo claro. O `preparar` o copia da imagem para o volume `tema_keycloak`, que o Keycloak monta em `/opt/keycloak/themes/rapa`, e o realm o escolhe em **Realm settings** → **Themes** → **Login theme**. O console de administração e o realm `master` ficam com o tema padrão do Keycloak.
+
 ## 4. A empresa no RaPA
 
 No **Console web** da VPS (ou por SSH), com o ID copiado no passo 3.2:
@@ -205,6 +207,16 @@ docker image prune -f
 ```
 
 A migração do banco roda sozinha antes de o RaPA subir. O painel guarda o compose importado: se o próprio `docker-compose.yml` mudar, cole o novo no editor do projeto e use **Salvar e implantar**.
+
+### A tela de login numa instalação anterior ao tema
+
+O Keycloak só importa o realm na primeira subida: num realm `rapa` criado antes do tema, a tela de login continua a padrão do Keycloak depois de atualizar. Escolha o tema uma vez, no console (`/sso/admin`, realm **rapa** → **Realm settings** → **Themes** → **Login theme**: `rapa` → **Save**) ou, enquanto o `admin` provisório existir, pelo console da VPS:
+
+```bash
+docker exec rapa-keycloak bash -c '/opt/keycloak/bin/kcadm.sh config credentials --config /tmp/kcadm.config --server http://localhost:8080/sso --realm master --user admin --password "$(cat /segredos/admin)" && /opt/keycloak/bin/kcadm.sh update realms/rapa --config /tmp/kcadm.config -s loginTheme=rapa && rm /tmp/kcadm.config'
+```
+
+Vale na hora, sem reiniciar. Se `rapa` não aparecer na lista de temas, o compose do projeto é anterior ao tema (não monta o volume `tema_keycloak`): cole o `docker-compose.yml` novo no editor do projeto e use **Salvar e implantar**.
 
 Para voltar a uma versão anterior, defina `RAPA_VERSAO=sha-<commit>-<AAAAMMDD>` e implante de novo. Voltar a imagem não volta o banco: se a versão nova aplicou uma migração (`src/rapa/control/migrations/versions`), a `migracao` da anterior sai com `Can't locate revision` e o RaPA fica parado. Nesse caso, restaure o dump feito antes da atualização (seção "Restaurar") com a etiqueta anterior.
 

@@ -14,8 +14,9 @@
 - Keycloak, Caddy e RaPA usam o mesmo endereço; cada arquivo que um contêiner lê está no
   volume que ele monta, e o ``preparar`` o põe lá.
 - O realm é o de ``deploy/keycloak/realm-rapa.json``, só com o endereço público e o segredo do
-  cliente da interface (lidos pelo Keycloak do ambiente na importação) e a troca de senha por
-  e-mail desligada (a VPS não tem SMTP).
+  cliente da interface (lidos pelo Keycloak do ambiente na importação), a troca de senha por
+  e-mail desligada (a VPS não tem SMTP) e o tema de login ``rapa``, que a imagem leva e o
+  ``preparar`` põe no volume que o Keycloak monta como esse tema.
 
 A interpolação das variáveis é a do Compose: ``${VAR}``, ``${VAR:-padrão}``,
 ``${VAR:?mensagem}`` e ``$$`` (um ``$`` literal).
@@ -46,6 +47,7 @@ VPS = REPO / "deploy" / "vps"
 DOCKERFILE = VPS / "Dockerfile"
 WORKFLOW = REPO / ".github" / "workflows" / "imagem-vps.yml"
 REALM = REPO / "deploy" / "keycloak" / "realm-rapa.json"
+TEMA = VPS / "tema-keycloak"
 IMAGEM = "ghcr.io/sergiogaiotto/rapa-vps:${RAPA_VERSAO:-main}"
 #: O ``content`` de um projeto na API do Gerenciador Docker da Hostinger (maxLength).
 LIMITE_HOSTINGER = 8192
@@ -106,9 +108,16 @@ def _ambiente_da_imagem() -> dict[str, str]:
 
 
 def _copiados() -> list[str]:
-    *origens, destino = _instrucao("COPY").split()
-    assert destino == "/etc/rapa/"
-    return origens
+    """O que a imagem copia para /etc/rapa: arquivos e pastas (uma pasta com o próprio nome)."""
+    copiados: list[str] = []
+    for linha in _dockerfile():
+        if linha.split()[0] != "COPY":
+            continue
+        *origens, destino = linha.removeprefix("COPY").split()
+        if destino != "/etc/rapa/":
+            assert origens == [destino.removeprefix("/etc/rapa/").rstrip("/")], linha
+        copiados += origens
+    return copiados
 
 
 def _montagens(servico: str) -> dict[str, str]:
@@ -396,10 +405,11 @@ def test_so_a_ponta_do_ramo_move_a_etiqueta_dele(tmp_path: Path, na_ponta: bool)
 def test_a_imagem_leva_todo_arquivo_que_alguem_usa() -> None:
     copiados = _copiados()
     for nome in copiados:
-        assert (VPS / nome).is_file(), nome
+        assert (VPS / nome).exists(), nome
+    arquivos = [nome for nome in copiados if (VPS / nome).is_file()]
     usados = set(_ETC_RAPA.findall(COMPOSE.read_text(encoding="utf-8")))
     usados |= set(_ETC_RAPA.findall(DOCKERFILE.read_text(encoding="utf-8")))
-    for nome in copiados:
+    for nome in arquivos:
         usados |= set(_ETC_RAPA.findall(_arquivo(nome)))
     assert usados <= set(copiados)
     assert json.loads(_instrucao("ENTRYPOINT"))[:2] == ["/bin/sh", "/etc/rapa/ambiente.sh"]
@@ -409,7 +419,7 @@ def test_a_imagem_leva_todo_arquivo_que_alguem_usa() -> None:
     assert usuarios[-1] == "10001:10001"
     assert "user" not in _servico("migracao")
     assert "apt-get -y upgrade" in DOCKERFILE.read_text(encoding="utf-8")
-    for nome in copiados:
+    for nome in arquivos:
         if nome.endswith(".sh"):
             subprocess.run(  # noqa: S603 - só a sintaxe
                 ["sh", "-n", str(VPS / nome)],  # noqa: S607
@@ -974,6 +984,9 @@ def test_o_realm_da_vps_e_o_do_keycloak() -> None:
     exemplo = json.loads(REALM.read_text(encoding="utf-8"))
     assert realm.pop("resetPasswordAllowed") is False
     exemplo.pop("resetPasswordAllowed")
+    # O tema de login vem na imagem da VPS; no cluster, o Keycloak é o da instalação.
+    assert realm.pop("loginTheme") == "rapa"
+    assert "loginTheme" not in exemplo
     interface = {c["clientId"]: c for c in realm["clients"]}["rapa-interface"]
     assert interface.pop("secret") == "${RAPA_OIDC_SEGREDO}"
     # Os endereços do cliente são relativos à origem do Keycloak (https://DOMINIO): o realm é
@@ -1003,3 +1016,57 @@ def test_um_preparar_novo_reinicia_quem_le_o_que_ele_grava() -> None:
     # Por TCP: o servidor temporário da primeira inicialização do postgres só ouve o socket.
     assert "pg_isready -h 127.0.0.1" in teste[1]
     assert "conecta()" in _arquivo("preparar_banco.py")
+
+
+def _tema() -> dict[str, str]:
+    texto = (TEMA / "login" / "theme.properties").read_text(encoding="utf-8")
+    linhas = [linha for linha in texto.splitlines() if linha.strip()[:1] not in ("", "#")]
+    return dict(linha.split("=", 1) for linha in linhas)
+
+
+def test_o_keycloak_usa_o_tema_de_login_da_imagem() -> None:
+    nome = json.loads(_arquivo("realm-rapa.json"))["loginTheme"]
+    assert "tema-keycloak" in _copiados()
+    # O preparar escreve no volume; o Keycloak o lê como o tema do realm, sem poder mudá-lo.
+    assert _montagens("preparar")["/tema-keycloak"] == "tema_keycloak"
+    assert _montagens("keycloak")[f"/opt/keycloak/themes/{nome}"] == "tema_keycloak"
+    assert f"tema_keycloak:/opt/keycloak/themes/{nome}:ro" in _servico("keycloak")["volumes"]
+    for servico in set(_compose()["services"]) - {"preparar", "keycloak"}:
+        assert "tema_keycloak" not in _montagens(servico).values(), servico
+    tema = _tema()
+    # O keycloak.v2 (o padrão do Keycloak 26) só no claro, com o CSS dele e o nosso por cima.
+    assert tema["parent"] == "keycloak.v2"
+    assert tema["darkMode"] == "false"
+    estilos = tema["styles"].split()
+    assert estilos[0] == "css/styles.css"
+    assert not (TEMA / "login" / "resources" / estilos[0]).exists()
+    for estilo in estilos[1:]:
+        assert (TEMA / "login" / "resources" / estilo).is_file(), estilo
+
+
+def test_preparar_troca_o_tema_inteiro(tmp_path: Path) -> None:
+    """O trecho do preparar.sh que copia o tema: o da imagem substitui o do volume (um arquivo
+    que saiu da imagem sai do volume) e fica legível para o usuário do Keycloak."""
+    script = _arquivo("preparar.sh")
+    inicio = script.index("find /tema-keycloak")
+    fim = script.index("\n", script.index("chmod -R", inicio))
+    trecho = script[inicio:fim]
+    volume = tmp_path / "volume"
+    (volume / "login" / "velho").mkdir(parents=True)
+    (volume / "login" / "velho" / "apagado.css").write_text("x", encoding="utf-8")
+    (volume / ".escondido").write_text("x", encoding="utf-8")
+    trecho = (
+        trecho.replace("/etc/rapa/tema-keycloak", "@origem@")
+        .replace("/tema-keycloak", str(volume))
+        .replace("@origem@", str(TEMA))
+    )
+    subprocess.run(  # noqa: S603 - o sh do PATH com o trecho do script do repositório
+        ["sh", "-euc", trecho],  # noqa: S607
+        check=True,
+        timeout=30,
+    )
+    copiados = sorted(p.relative_to(volume) for p in volume.rglob("*"))
+    assert copiados == sorted(p.relative_to(TEMA) for p in TEMA.rglob("*"))
+    for caminho in (volume, *volume.rglob("*")):
+        modo = caminho.stat().st_mode & 0o777
+        assert modo == (0o755 if caminho.is_dir() else 0o644), (caminho, oct(modo))

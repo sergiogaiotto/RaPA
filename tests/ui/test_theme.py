@@ -10,12 +10,17 @@ import pytest
 from rapa.core.contracts import CredentialStatus, RecordingSessionStatus, RunState
 from rapa.core.robot import Effect
 from rapa.ui import credentials, labels, theme
+from tests.deploy.support import REPO
 from tests.ui.conftest import World
 
 UI_DIR = Path(theme.__file__).parent
 # O theme.py define a paleta e cita a de fábrica como exemplo do que não usar.
 SOURCES = sorted(path for path in UI_DIR.glob("*.py") if path.name != "theme.py")
 LIVE_VIEW_JS = UI_DIR / "static" / "ao_vivo.js"
+#: O tema da tela de login do Keycloak da VPS (deploy/vps/tema-keycloak).
+KEYCLOAK_CSS = (
+    REPO / "deploy" / "vps" / "tema-keycloak" / "login" / "resources" / "css" / "rapa.css"
+)
 
 _QUASAR_BRAND = frozenset({"primary", "secondary", "accent", "dark", "positive", "negative"})
 THEME_NAMES = (
@@ -96,10 +101,14 @@ def test_screens_use_only_theme_colors(source: Path) -> None:
     assert not wrong, f"cores fora do tema em {source.name}: {sorted(set(wrong))}"
 
 
-def test_live_view_script_uses_the_palette() -> None:
-    used = {color.upper() for color in _HEX.findall(LIVE_VIEW_JS.read_text(encoding="utf-8"))}
-    assert used, "o ao_vivo.js deveria ter cores"
+@pytest.mark.parametrize("path", [LIVE_VIEW_JS, KEYCLOAK_CSS], ids=["ao_vivo.js", "keycloak"])
+def test_other_screens_use_the_palette(path: Path) -> None:
+    used = {color.upper() for color in _HEX.findall(path.read_text(encoding="utf-8"))}
+    assert used, f"{path.name} deveria ter cores"
     assert used <= _palette_hex(), sorted(used - _palette_hex())
+    # A marca: o vermelho e o fundo de cinza quente do tema.
+    if path == KEYCLOAK_CSS:
+        assert {theme.QUASAR_COLORS["primary"], "#FAFAF9"} <= used
 
 
 async def test_pages_are_served_with_the_theme(world: World) -> None:

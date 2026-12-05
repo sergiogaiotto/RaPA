@@ -15,7 +15,8 @@ from nicegui import app, ui
 
 __all__ = ["CUSTOM_COLORS", "QUASAR_COLORS", "THEME_CSS", "apply_theme"]
 
-# Paleta do Vértice (vertice.css).
+# Paleta do Vértice (vertice.css): os tons das telas do RaPA, as deste módulo, as do ao_vivo.js e
+# as do tema de login do Keycloak da VPS (deploy/vps/tema-keycloak); os testes conferem.
 _BRAND_50 = "#FEE2E2"
 _BRAND_100 = "#FECACA"
 _BRAND_600 = "#DC2626"
@@ -26,6 +27,7 @@ _AI_600 = "#534AB7"
 _AI_800 = "#3C3489"
 _RISK_50 = "#FAECE7"
 _RISK_600 = "#993C1D"
+_RISK_700 = "#7A2F16"
 _WARN_50 = "#FEF6E1"
 _WARN_400 = "#E0A82B"
 _WARN_700 = "#92660A"
@@ -37,6 +39,7 @@ _NEUTRAL_25 = "#FAFAF9"
 _NEUTRAL_50 = "#F5F5F4"
 _NEUTRAL_100 = "#E7E5E4"
 _NEUTRAL_200 = "#D6D3D1"
+_NEUTRAL_400 = "#78716C"
 _NEUTRAL_500 = "#57534E"
 _NEUTRAL_600 = "#44403C"
 _NEUTRAL_800 = "#1C1917"
@@ -85,6 +88,8 @@ body .text-warning {{ color: {_WARN_700} !important; }}
   box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
 }}
 .nicegui-link {{ color: {_BRAND_600}; }}
+/* A linha dos campos com contraste de 4,5:1 (a do Quasar é um cinza claro demais). */
+.q-field--standard .q-field__control:before {{ border-bottom-color: {_NEUTRAL_400}; }}
 .q-header.rapa-topo {{
   background: #FFFFFF;
   color: {_NEUTRAL_800};

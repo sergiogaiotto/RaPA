@@ -1,6 +1,7 @@
 {
   "realm": "rapa",
   "displayName": "RaPA",
+  "loginTheme": "rapa",
   "enabled": true,
   "sslRequired": "external",
   "organizationsEnabled": true,

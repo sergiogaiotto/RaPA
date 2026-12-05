@@ -282,7 +282,7 @@ async def schedule_page(viewer: Viewer, schedule_id: str) -> None:
                 else:
                     reason = occurrence.reason or ""
                     ui.label(OCCURRENCE_REASON_LABELS.get(reason, reason)).classes(
-                        "text-warning"
+                        "text-alerta"
                     ).mark(f"motivo-{reason}")
 
 
@@ -298,7 +298,7 @@ def _show_secret(box: ui.column, created: WebhookSecret) -> None:
         ui.label("Chave de assinatura").classes("text-h6")
         ui.label(
             "Copie a chave agora: ela não aparece de novo. Se perder, troque a chave."
-        ).classes("text-warning text-weight-medium")
+        ).classes("text-alerta text-weight-medium")
         ui.input("Chave", value=created.secret).props("readonly").classes("w-full").mark(
             "valor-chave"
         )

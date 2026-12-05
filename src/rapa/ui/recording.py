@@ -183,7 +183,7 @@ def _session_row(viewer: Viewer, info: RecordingSessionInfo) -> None:
             ).classes("text-caption break-all")
             if info.end_reason and not info.status.live:
                 ui.label(END_REASON_LABELS.get(info.end_reason, "Encerrada.")).classes(
-                    "text-caption text-warning"
+                    "text-caption text-alerta"
                 )
         with ui.row().classes("gap-2"):
             if info.status is RecordingSessionStatus.ACTIVE:
@@ -268,7 +268,7 @@ async def live_page(viewer: Viewer, session_id: str) -> None:
         "(Ctrl+V) e a barra de endereço funcionam. Senhas digitadas aqui não entram na gravação. "
         "Sem atividade por 10 minutos, a gravação termina e o que foi feito se perde."
     ).classes("text-caption")
-    status = ui.label("").classes("text-caption text-warning").mark("aviso-gravacao")
+    status = ui.label("").classes("text-caption text-alerta").mark("aviso-gravacao")
     with ui.row().classes("w-full items-center gap-2"):
         stop_button = ui.button("Parar e revisar", color="negative").mark("parar-e-revisar")
     ui.element("div").classes("w-full").props("id=rapa-ao-vivo").mark("tela-ao-vivo")

@@ -22,6 +22,7 @@ A interpolação das variáveis é a do Compose: ``${VAR}``, ``${VAR:-padrão}``
 ``${VAR:?mensagem}`` e ``$$`` (um ``$`` literal).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -114,7 +115,10 @@ def _copiados() -> list[str]:
         if linha.split()[0] != "COPY":
             continue
         *origens, destino = linha.removeprefix("COPY").split()
-        if destino != "/etc/rapa/":
+        if destino == "/etc/rapa/":
+            # Uma pasta aqui teria só o conteúdo copiado, solto em /etc/rapa.
+            assert all((VPS / origem).is_file() for origem in origens), linha
+        else:
             assert origens == [destino.removeprefix("/etc/rapa/").rstrip("/")], linha
         copiados += origens
     return copiados
@@ -1044,29 +1048,59 @@ def test_o_keycloak_usa_o_tema_de_login_da_imagem() -> None:
         assert (TEMA / "login" / "resources" / estilo).is_file(), estilo
 
 
-def test_preparar_troca_o_tema_inteiro(tmp_path: Path) -> None:
-    """O trecho do preparar.sh que copia o tema: o da imagem substitui o do volume (um arquivo
-    que saiu da imagem sai do volume) e fica legível para o usuário do Keycloak."""
+def _trecho_do_tema(volume: Path) -> str:
+    """O bloco do preparar.sh que copia o tema, com os caminhos trocados pelos do teste."""
     script = _arquivo("preparar.sh")
-    inicio = script.index("find /tema-keycloak")
-    fim = script.index("\n", script.index("chmod -R", inicio))
-    trecho = script[inicio:fim]
+    inicio = script.index("if [ -d /tema-keycloak ]")
+    fim = script.index("\nfi\n", inicio) + len("\nfi")
+    return (
+        script[inicio:fim]
+        .replace("/etc/rapa/tema-keycloak", "@origem@")
+        .replace("/tema-keycloak", str(volume))
+        .replace("@origem@", str(TEMA))
+    )
+
+
+def _roda_trecho(trecho: str) -> str:
+    saida = subprocess.run(  # noqa: S603 - o sh do PATH com o trecho do script do repositório
+        ["sh", "-euc", f"umask 022\n{trecho}"],  # noqa: S607
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return saida.stdout
+
+
+def test_preparar_troca_o_tema_inteiro(tmp_path: Path) -> None:
+    """O bloco do preparar.sh que copia o tema: o da imagem substitui o do volume (um arquivo
+    que saiu da imagem sai do volume) e fica legível para o usuário do Keycloak."""
     volume = tmp_path / "volume"
     (volume / "login" / "velho").mkdir(parents=True)
     (volume / "login" / "velho" / "apagado.css").write_text("x", encoding="utf-8")
     (volume / ".escondido").write_text("x", encoding="utf-8")
-    trecho = (
-        trecho.replace("/etc/rapa/tema-keycloak", "@origem@")
-        .replace("/tema-keycloak", str(volume))
-        .replace("@origem@", str(TEMA))
-    )
-    subprocess.run(  # noqa: S603 - o sh do PATH com o trecho do script do repositório
-        ["sh", "-euc", trecho],  # noqa: S607
-        check=True,
-        timeout=30,
-    )
+    assert _roda_trecho(_trecho_do_tema(volume)) == ""
     copiados = sorted(p.relative_to(volume) for p in volume.rglob("*"))
     assert copiados == sorted(p.relative_to(TEMA) for p in TEMA.rglob("*"))
     for caminho in (volume, *volume.rglob("*")):
         modo = caminho.stat().st_mode & 0o777
         assert modo == (0o755 if caminho.is_dir() else 0o644), (caminho, oct(modo))
+
+
+def test_preparar_sobe_com_o_compose_de_antes_do_tema(tmp_path: Path) -> None:
+    """Atualizar só a imagem (o painel guarda o compose antigo, sem o volume do tema) não pode
+    derrubar a pilha: o preparar avisa e segue."""
+    saida = _roda_trecho(_trecho_do_tema(tmp_path / "sem-volume"))
+    assert "anterior ao tema" in saida
+    assert not (tmp_path / "sem-volume").exists()
+
+
+def test_o_css_do_tema_tem_o_hash_do_conteudo_no_nome() -> None:
+    """O Keycloak serve os recursos do tema com cache de 30 dias, numa URL que só muda com a
+    versão dele, e guarda o gzip em data/tmp: um CSS mudado com o mesmo nome não chegaria."""
+    for estilo in _tema()["styles"].split()[1:]:
+        caminho = TEMA / "login" / "resources" / estilo
+        esperado = f"rapa-{hashlib.sha256(caminho.read_bytes()).hexdigest()[:8]}.css"
+        assert caminho.name == esperado, (
+            f"renomeie {estilo} para css/{esperado}, também no theme.properties"
+        )

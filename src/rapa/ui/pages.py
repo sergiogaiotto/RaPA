@@ -551,7 +551,7 @@ def _approval_card(
                     "validar"
                 )
             else:
-                ui.label(reason).classes("text-warning").mark("motivo-validar")
+                ui.label(reason).classes("text-alerta").mark("motivo-validar")
         elif version.status is VersionStatus.VALIDATED:
             required = version.approvals_required
             if _counts_approvals(version):
@@ -578,7 +578,7 @@ def _approval_card(
                     color="positive",
                 ).mark("publicar")
             else:
-                ui.label(reason).classes("text-warning").mark("motivo-publicar")
+                ui.label(reason).classes("text-alerta").mark("motivo-publicar")
 
 
 def _diff_base(
@@ -607,7 +607,7 @@ def _diff_card(base: RobotVersionInfo | None, selected: RobotVersionInfo) -> Non
         if diff.raises_effect:
             ui.label(
                 "Atenção: esta versão grava mais coisas no sistema de destino do que a anterior."
-            ).classes("text-warning text-weight-medium").mark("efeito-aumentou")
+            ).classes("text-alerta text-weight-medium").mark("efeito-aumentou")
         sections = (
             ("Passos novos", diff.added, "passo-novo"),
             ("Passos removidos", diff.removed, "passo-removido"),
@@ -709,7 +709,7 @@ async def _execute(viewer: Viewer, slug: str) -> None:
         effect_badge(summary.effect)
     ui.label(summary.description)
     if not can_run(viewer.principal, summary.area_id):
-        ui.label("Você não tem permissão para executar este robô.").classes("text-warning")
+        ui.label("Você não tem permissão para executar este robô.").classes("text-alerta")
         return
     confirm: ui.checkbox | None = None
     if summary.effect is Effect.IRREVERSIBLE:
@@ -717,7 +717,7 @@ async def _execute(viewer: Viewer, slug: str) -> None:
             "Este robô faz uma ação irreversível no sistema de destino (por exemplo, emitir um documento)."
         ).classes("text-negative")
     elif summary.effect is Effect.WRITE:
-        ui.label("Este robô grava dados no sistema de destino.").classes("text-warning")
+        ui.label("Este robô grava dados no sistema de destino.").classes("text-alerta")
     with ui.card().classes("w-full"):
         form = SchemaForm(summary.input_schema)
         form.build()
@@ -807,7 +807,7 @@ class RunPanel:
 
     def build(self) -> None:
         self.container = ui.column().classes("w-full gap-2").mark(f"execucao-{self.status.run_id}")
-        self.notice = ui.label("").classes("text-caption text-warning").mark("aviso-atualizacao")
+        self.notice = ui.label("").classes("text-caption text-alerta").mark("aviso-atualizacao")
         self.notice.visible = False
         self._render()
         if not self.status.state.finished:

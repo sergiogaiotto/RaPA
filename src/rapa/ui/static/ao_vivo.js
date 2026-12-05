@@ -95,7 +95,7 @@
     var bar = el("form", { style: "display:flex;align-items:center;gap:8px;margin-bottom:8px", "aria-label": "Endereço" }, this.root);
     this.address = el("input", {
       type: "text", "aria-label": "Endereço da página", autocomplete: "off",
-      style: "flex:1;padding:6px 8px;border:1px solid #D6D3D1;border-radius:4px;font:inherit"
+      style: "flex:1;padding:6px 8px;border:1px solid #78716C;border-radius:4px;font:inherit"
     }, bar);
     quasarButton("Ir", "primary", bar).setAttribute("type", "submit");
     bar.addEventListener("submit", function (e) {
@@ -265,7 +265,7 @@
     if (asks) {
       input = el("input", {
         type: "text", "aria-label": "Resposta para a página", autocomplete: "off",
-        style: "width:100%;box-sizing:border-box;margin-top:8px;padding:6px 8px;border:1px solid #D6D3D1;border-radius:4px;font:inherit"
+        style: "width:100%;box-sizing:border-box;margin-top:8px;padding:6px 8px;border:1px solid #78716C;border-radius:4px;font:inherit"
       }, card);
       input.value = event.padrao || "";
     }

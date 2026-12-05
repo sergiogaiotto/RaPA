@@ -98,7 +98,7 @@ def _step_card(view: RepairView) -> None:
         if view.truncated:
             ui.label(
                 "A página era grande demais: o retrato não guardou todos os elementos."
-            ).classes("text-caption text-warning")
+            ).classes("text-caption text-alerta")
 
 
 def _suggestion_card(view: RepairView) -> None:
@@ -182,7 +182,7 @@ def _choice_card(viewer: Viewer, run_id: UUID, view: RepairView, result: ui.colu
             "de aprovação, valida e publica: ninguém aprova a própria versão."
         ).classes("text-caption")
         if view.blocked_reason is not None:
-            ui.label(view.blocked_reason).classes("text-warning").mark("conserto-bloqueado")
+            ui.label(view.blocked_reason).classes("text-alerta").mark("conserto-bloqueado")
             return
         if not view.candidates:
             return

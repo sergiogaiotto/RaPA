@@ -19,6 +19,7 @@ __all__ = ["CUSTOM_COLORS", "QUASAR_COLORS", "THEME_CSS", "apply_theme"]
 # as do tema de login do Keycloak da VPS (deploy/vps/tema-keycloak); os testes conferem.
 _BRAND_50 = "#FEE2E2"
 _BRAND_100 = "#FECACA"
+_BRAND_400 = "#F87171"
 _BRAND_600 = "#DC2626"
 _BRAND_800 = "#991B1B"
 _BRAND_900 = "#7F1D1D"
@@ -55,7 +56,7 @@ QUASAR_COLORS: Final[dict[str, str]] = {
     "positive": _SUCCESS_700,
     "negative": _RISK_600,
     "info": _INFO_600,
-    # O âmbar dos avisos (com texto escuro); o texto em âmbar usa o tom escuro (THEME_CSS).
+    # O âmbar é fundo (os avisos do ui.notify, com texto escuro): texto e selos usam "alerta".
     "warning": _WARN_400,
 }
 
@@ -77,10 +78,15 @@ CUSTOM_COLORS: Final[dict[str, str]] = {
     "neutro_claro": _NEUTRAL_50,
 }
 
+_LINKS_IN_BOXES = ", ".join(
+    f".bg-{name.replace('_', '-')} .nicegui-link"
+    for name in CUSTOM_COLORS
+    if name.endswith("_claro")
+)
+
 #: O que as cores do Quasar não cobrem: fundo, cabeçalho, navegação, cartões e seleção.
 THEME_CSS: Final[str] = f"""
 body, .q-layout, .q-page-container {{ background: {_NEUTRAL_25}; color: {_NEUTRAL_800}; }}
-body .text-warning {{ color: {_WARN_700} !important; }}
 ::selection {{ background: {_BRAND_100}; color: {_BRAND_900}; }}
 .q-card {{
   border: 1px solid {_NEUTRAL_100};
@@ -88,6 +94,8 @@ body .text-warning {{ color: {_WARN_700} !important; }}
   box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04);
 }}
 .nicegui-link {{ color: {_BRAND_600}; }}
+/* Sobre as caixas tingidas o vermelho da marca fica abaixo de 4,5:1: o tom escuro. */
+{_LINKS_IN_BOXES} {{ color: {_BRAND_800}; }}
 /* A linha dos campos com contraste de 4,5:1 (a do Quasar é um cinza claro demais). */
 .q-field--standard .q-field__control:before {{ border-bottom-color: {_NEUTRAL_400}; }}
 .q-header.rapa-topo {{

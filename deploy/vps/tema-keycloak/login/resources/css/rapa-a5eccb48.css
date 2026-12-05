@@ -7,6 +7,9 @@
   --pf-v5-global--primary-color--300: #DC2626;
   --pf-v5-global--primary-color--dark-100: #DC2626;
   --pf-v5-global--active-color--100: #DC2626;
+  --pf-v5-global--active-color--200: #FECACA;
+  --pf-v5-global--active-color--300: #F87171;
+  --pf-v5-global--active-color--400: #F87171;
   --pf-v5-global--link--Color: #DC2626;
   --pf-v5-global--link--Color--hover: #991B1B;
   --pf-v5-global--link--Color--dark: #DC2626;
@@ -20,13 +23,35 @@
   --pf-v5-global--BorderColor--200: #78716C;
   --pf-v5-global--BorderColor--300: #E7E5E4;
   --pf-v5-global--BackgroundColor--200: #F5F5F4;
+  --pf-v5-global--disabled-color--100: #57534E;
+  --pf-v5-global--disabled-color--200: #D6D3D1;
+  --pf-v5-global--disabled-color--300: #F5F5F4;
   --pf-v5-global--danger-color--100: #993C1D;
   --pf-v5-global--danger-color--200: #7A2F16;
   --pf-v5-global--warning-color--100: #E0A82B;
   --pf-v5-global--warning-color--200: #92660A;
   --pf-v5-global--info-color--100: #185FA5;
+  --pf-v5-global--info-color--200: #185FA5;
   --pf-v5-global--success-color--100: #15803D;
+  --pf-v5-global--success-color--200: #15803D;
   --keycloak-card-top-color: transparent;
+  accent-color: #DC2626;
+}
+
+/* Os avisos dentro do cartão com os fundos claros da paleta. */
+.pf-v5-c-alert {
+  --pf-v5-c-alert--m-inline--m-danger--BackgroundColor: #FAECE7;
+  --pf-v5-c-alert--m-inline--m-warning--BackgroundColor: #FEF6E1;
+  --pf-v5-c-alert--m-inline--m-info--BackgroundColor: #E5F1FA;
+  --pf-v5-c-alert--m-inline--m-success--BackgroundColor: #ECFDF5;
+}
+
+.kc-login-tooltip .kc-tooltip-text {
+  background-color: #0C0A09;
+}
+
+.kc-login-tooltip .kc-tooltip-text::after {
+  border-right-color: #0C0A09;
 }
 
 ::selection {
@@ -52,7 +77,9 @@
 }
 
 #kc-header-wrapper::before {
+  /* Só visual: o nome ao lado é o que os leitores de tela leem. */
   content: "R";
+  content: "R" / "";
   display: inline-flex;
   align-items: center;
   justify-content: center;

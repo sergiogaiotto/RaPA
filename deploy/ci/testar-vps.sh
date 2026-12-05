@@ -21,9 +21,13 @@ echo "::group::Arquivos, scripts e realm"
 como_root -c '
   set -eu
   for f in preparar.sh ambiente.sh migrar.sh preparar_banco.py Caddyfile realm-rapa.json \
-    tema-keycloak/login/theme.properties tema-keycloak/login/resources/css/rapa.css; do
+    tema-keycloak/login/theme.properties; do
     test -s "/etc/rapa/$f"
   done
+  tema=/etc/rapa/tema-keycloak/login
+  estilos=$(sed -n "s#^styles=css/styles.css ##p" "$tema/theme.properties")
+  test -n "$estilos"
+  for estilo in $estilos; do test -s "$tema/resources/$estilo"; done
   for s in preparar.sh ambiente.sh migrar.sh; do sh -n "/etc/rapa/$s"; done
   python -m json.tool /etc/rapa/realm-rapa.json > /dev/null
   for c in setpriv tini chromium; do command -v "$c" > /dev/null; done'
@@ -135,7 +139,7 @@ pagina = urllib.request.urlopen(f"{base}/realms/rapa/protocol/openid-connect/aut
 html = pagina.read().decode()
 assert 'id="kc-form-login"' in html, html[:2000]
 assert '<meta name="color-scheme" content="light">' in html
-(css,) = re.findall(r'href="(/sso/resources/[^"]+/login/rapa/css/rapa\.css)"', html)
+(css,) = re.findall(r'href="(/sso/resources/[^"]+/login/rapa/css/rapa-[0-9a-f]{8}\.css)"', html)
 assert "/login/rapa/css/styles.css" in html
 tema = urllib.request.urlopen(f"http://127.0.0.1:8080{css}").read().decode()
 assert "#DC2626" in tema

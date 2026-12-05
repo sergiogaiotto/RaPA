@@ -59,7 +59,7 @@ CREDENTIAL_STATUS_LABELS: dict[CredentialStatus, str] = {
 }
 _STATUS_COLORS: dict[CredentialStatus, str] = {
     CredentialStatus.ACTIVE: "positive",
-    CredentialStatus.EXPIRING: "warning",
+    CredentialStatus.EXPIRING: "alerta",
     CredentialStatus.EXPIRED: "negative",
     CredentialStatus.REVOKED: "neutro-escuro",
 }
@@ -411,7 +411,7 @@ def a1_card(
             with ui.column().classes("w-full gap-1 border rounded p-2").mark(f"a1-{ref.name}"):
                 ui.label(f"{ref.name} · {ref.origin}").classes("text-weight-medium")
                 if info is None:
-                    ui.label("Não registrado nesta área.").classes("text-warning").mark(
+                    ui.label("Não registrado nesta área.").classes("text-alerta").mark(
                         f"a1-sem-registro-{ref.name}"
                     )
                     continue

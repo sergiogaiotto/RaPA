@@ -429,7 +429,7 @@ def _source(source: Any) -> None:
     text = (
         "sugestão do modelo" if getattr(source, "value", "") == "modelo" else "sugestão automática"
     )
-    ui.badge(text, color="blue-grey-5").props("outline")
+    ui.badge(text, color="neutro").props("outline")
 
 
 async def review_page(viewer: Viewer, session_id: str) -> None:
@@ -450,7 +450,7 @@ async def review_page(viewer: Viewer, session_id: str) -> None:
     proposals = await backend.get_proposals(sid)
     form = ReviewForm(proposals)
     if not proposals.model_available:
-        with ui.card().classes("w-full bg-orange-1").mark("modelo-indisponivel"):
+        with ui.card().classes("w-full bg-alerta-claro").mark("modelo-indisponivel"):
             ui.label(proposals.model_message or "As propostas do modelo estão indisponíveis.")
     if info.robot_id is not None:
         ui.label(
@@ -535,7 +535,7 @@ def _robot_info_suggestion(form: ReviewForm) -> None:
     if suggestion is None or form.title is None or form.description is None:
         return
     title_field, description_field = form.title, form.description
-    with ui.column().classes("w-full gap-1 p-2 bg-blue-grey-1").mark("sugestao-robo"):
+    with ui.column().classes("w-full gap-1 p-2 bg-neutro-claro").mark("sugestao-robo"):
         ui.label("Sugestão do modelo para quem aprova").classes("text-weight-medium")
         if suggestion.title:
             ui.label(f"Título: {suggestion.title}").mark("sugestao-robo-titulo")

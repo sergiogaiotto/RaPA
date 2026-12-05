@@ -18,6 +18,7 @@ from rapa.ui.permissions import can_open_company, can_record
 
 __all__ = [
     "NAV_ITEMS",
+    "brand",
     "effect_badge",
     "error_box",
     "no_role_frame",
@@ -43,26 +44,33 @@ NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
 _NAV_RULES = {"gravar": can_record, "empresa": can_open_company}
 
 
+def brand(title: str) -> None:
+    """A marca no cabeçalho: o quadrado vermelho com a inicial e o nome."""
+    with ui.row().classes("items-center gap-2 q-mr-md"):
+        ui.label(title[:1]).classes("rapa-marca").props('aria-hidden="true"')
+        ui.label(title).classes("text-h6 rapa-titulo")
+
+
 def page_frame(viewer: Viewer, active: str) -> ui.column:
     """Cabeçalho com navegação e quem está logado; devolve o contêiner principal."""
     settings = viewer.ctx.settings
-    with ui.header().classes("items-center justify-between bg-blue-grey-9"):
-        with ui.row().classes("items-center gap-4"):
-            ui.label(settings.title).classes("text-h6 text-white")
+    with ui.header().classes("items-center justify-between rapa-topo"):
+        with ui.row().classes("items-center gap-1"):
+            brand(settings.title)
             for key, label, path in NAV_ITEMS:
                 rule = _NAV_RULES.get(key)
                 if rule is not None and not rule(viewer.principal):
                     continue
-                link = ui.link(label, path).classes("text-white no-underline").mark(f"nav-{key}")
+                link = ui.link(label, path).classes("rapa-nav").mark(f"nav-{key}")
                 if key == active:
-                    link.classes("text-weight-bold underline")
+                    link.classes("rapa-nav-ativo")
         with ui.row().classes("items-center gap-2"):
-            ui.label(viewer.display_name).classes("text-white").mark("usuario-logado")
-            ui.label(viewer.company_label()).classes("text-white text-caption").mark(
+            ui.label(viewer.display_name).classes("rapa-usuario").mark("usuario-logado")
+            ui.label(viewer.company_label()).classes("rapa-empresa text-caption").mark(
                 "empresa-logada"
             )
             ui.button("Sair", on_click=lambda: ui.navigate.to("/auth/sair")).props(
-                "flat color=white"
+                "flat color=secondary"
             ).mark("sair")
     return ui.column().classes("w-full max-w-6xl mx-auto p-4 gap-4")
 
@@ -70,12 +78,12 @@ def page_frame(viewer: Viewer, active: str) -> ui.column:
 def no_role_frame(viewer: Viewer) -> None:
     """Quem ainda não tem papel nenhum (o primeiro login) só vê este pedido."""
     settings = viewer.ctx.settings
-    with ui.header().classes("items-center justify-between bg-blue-grey-9"):
-        ui.label(settings.title).classes("text-h6 text-white")
+    with ui.header().classes("items-center justify-between rapa-topo"):
+        brand(settings.title)
         with ui.row().classes("items-center gap-2"):
-            ui.label(viewer.display_name).classes("text-white").mark("usuario-logado")
+            ui.label(viewer.display_name).classes("rapa-usuario").mark("usuario-logado")
             ui.button("Sair", on_click=lambda: ui.navigate.to("/auth/sair")).props(
-                "flat color=white"
+                "flat color=secondary"
             ).mark("sair")
     with ui.column().classes("w-full max-w-xl mx-auto p-6 gap-4").mark("sem-papel"):
         ui.label("Você ainda não tem um papel no RaPA").classes("text-h5")
@@ -110,7 +118,7 @@ def simple_table(
 
 def error_box(exc: ContractError | BackendError) -> None:
     message, details = describe_error(exc)
-    with ui.card().classes("w-full bg-red-1").mark("erro"):
+    with ui.card().classes("w-full bg-risco-claro").mark("erro"):
         ui.label(message).classes("text-negative text-weight-medium")
         for detail in details:
             ui.label(detail).classes("text-negative text-caption")

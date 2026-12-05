@@ -27,6 +27,7 @@ from rapa.ui.context import BackendFactory, UiContext, UiSettings
 from rapa.ui.evidence import evidence_router
 from rapa.ui.pages import register_pages
 from rapa.ui.recording import STATIC_DIR, STATIC_PATH
+from rapa.ui.theme import apply_theme
 
 __all__ = ["SecurityHeadersMiddleware", "create_ui"]
 
@@ -88,6 +89,7 @@ def create_ui(
     nicegui_app.add_static_files(STATIC_PATH, STATIC_DIR, max_cache_age=300)
     nicegui_app.on_page_exception(_page_error)
     nicegui_app.add_middleware(SecurityHeadersMiddleware)
+    apply_theme()
     ui.run_with(
         app,
         root=_not_found,

@@ -41,11 +41,11 @@ EFFECT_LABELS: dict[Effect, str] = {
     Effect.IRREVERSIBLE: "Irreversível",
 }
 
-#: Cores do Quasar para os selos de efeito.
+#: Cores dos selos de efeito (as do Quasar ou as com nome de ``rapa.ui.theme``).
 EFFECT_COLORS: dict[Effect, str] = {
-    Effect.READ: "grey-7",
-    Effect.WRITE: "orange-9",
-    Effect.IRREVERSIBLE: "red-9",
+    Effect.READ: "neutro",
+    Effect.WRITE: "alerta",
+    Effect.IRREVERSIBLE: "risco",
 }
 
 RUN_STATE_LABELS: dict[RunState, str] = {
@@ -59,13 +59,13 @@ RUN_STATE_LABELS: dict[RunState, str] = {
 }
 
 RUN_STATE_COLORS: dict[RunState, str] = {
-    RunState.QUEUED: "grey-7",
-    RunState.RUNNING: "blue-8",
-    RunState.AWAITING_HUMAN: "orange-9",
-    RunState.SUCCEEDED: "green-8",
-    RunState.FAILED: "red-9",
-    RunState.CANCELLED: "grey-8",
-    RunState.INDETERMINATE: "purple-8",
+    RunState.QUEUED: "neutro",
+    RunState.RUNNING: "info",
+    RunState.AWAITING_HUMAN: "alerta",
+    RunState.SUCCEEDED: "positive",
+    RunState.FAILED: "negative",
+    RunState.CANCELLED: "neutro-escuro",
+    RunState.INDETERMINATE: "ia",
 }
 
 ROBOT_STATUS_LABELS: dict[RobotStatus, str] = {
@@ -116,12 +116,12 @@ RECORDING_STATUS_LABELS: dict[RecordingSessionStatus, str] = {
 }
 
 RECORDING_STATUS_COLORS: dict[RecordingSessionStatus, str] = {
-    RecordingSessionStatus.STARTING: "grey-7",
-    RecordingSessionStatus.ACTIVE: "red-8",
-    RecordingSessionStatus.STOPPED: "blue-8",
-    RecordingSessionStatus.DRAFTED: "green-8",
-    RecordingSessionStatus.EXPIRED: "grey-8",
-    RecordingSessionStatus.FAILED: "red-9",
+    RecordingSessionStatus.STARTING: "neutro",
+    RecordingSessionStatus.ACTIVE: "primary",
+    RecordingSessionStatus.STOPPED: "info",
+    RecordingSessionStatus.DRAFTED: "positive",
+    RecordingSessionStatus.EXPIRED: "neutro-escuro",
+    RecordingSessionStatus.FAILED: "negative",
 }
 
 #: Por que uma sessão de gravação terminou sem gravação.

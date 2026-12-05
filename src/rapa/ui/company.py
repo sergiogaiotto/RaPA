@@ -55,10 +55,12 @@ def _grant_marker(user_id: UUID, grant: RoleGrant) -> str:
 
 def _status_card(info: CompanyInfo) -> None:
     frozen = info.status is CompanyStatus.FROZEN
-    with ui.card().classes(f"w-full {'bg-amber-1' if frozen else ''}").mark("empresa-situacao"):
+    with (
+        ui.card().classes(f"w-full {'bg-alerta-claro' if frozen else ''}").mark("empresa-situacao")
+    ):
         with ui.row().classes("items-center gap-2"):
             ui.label(info.name).classes("text-h6").mark("empresa-nome")
-            ui.badge(COMPANY_STATUS_LABELS[info.status], color="orange-9" if frozen else "green-8")
+            ui.badge(COMPANY_STATUS_LABELS[info.status], color="alerta" if frozen else "positive")
         if frozen:
             ui.label(
                 "A empresa está congelada: dá para ver tudo, mas nada novo pode ser criado nem "
@@ -85,7 +87,7 @@ def _user_card(viewer: Viewer, user: CompanyUser, areas: dict[UUID, str]) -> Non
                 ui.label(user.subject).classes("text-caption")
             ui.badge(
                 "ativo" if user.active else "desativado",
-                color="green-8" if user.active else "grey-7",
+                color="positive" if user.active else "neutro",
             )
         if not user.roles:
             ui.label("Sem papéis.").classes("text-caption").mark(f"sem-papeis-{user.user_id}")

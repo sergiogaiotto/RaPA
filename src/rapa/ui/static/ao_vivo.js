@@ -95,7 +95,7 @@
     var bar = el("form", { style: "display:flex;align-items:center;gap:8px;margin-bottom:8px", "aria-label": "Endereço" }, this.root);
     this.address = el("input", {
       type: "text", "aria-label": "Endereço da página", autocomplete: "off",
-      style: "flex:1;padding:6px 8px;border:1px solid #bbb;border-radius:4px;font:inherit"
+      style: "flex:1;padding:6px 8px;border:1px solid #78716C;border-radius:4px;font:inherit"
     }, bar);
     quasarButton("Ir", "primary", bar).setAttribute("type", "submit");
     bar.addEventListener("submit", function (e) {
@@ -106,8 +106,8 @@
       self.send({ tipo: "navegar", url: url });
       self.touch();
     });
-    this.status = el("div", { role: "status", "aria-live": "polite", style: "min-height:1.4em;font-size:0.85em;color:#8a5300" }, this.root);
-    var stage = el("div", { style: "position:relative;width:100%;background:#222;line-height:0" }, this.root);
+    this.status = el("div", { role: "status", "aria-live": "polite", style: "min-height:1.4em;font-size:0.85em;color:#92660A" }, this.root);
+    var stage = el("div", { style: "position:relative;width:100%;background:#1C1917;line-height:0" }, this.root);
     this.stage = stage;
     this.canvas = el("canvas", {
       width: String(this.screen.w), height: String(this.screen.h), tabindex: "-1",
@@ -245,27 +245,27 @@
         "background:rgba(0,0,0,0.55);line-height:normal;z-index:10"
     }, this.stage);
     var card = el("div", {
-      style: "background:#fff;color:#222;max-width:560px;width:90%;border-radius:6px;padding:16px;" +
-        "border-top:6px solid #8a5300;box-shadow:0 4px 18px rgba(0,0,0,0.45);font:inherit"
+      style: "background:#fff;color:#1C1917;max-width:560px;width:90%;border-radius:6px;padding:16px;" +
+        "border-top:6px solid #92660A;box-shadow:0 4px 18px rgba(0,0,0,0.45);font:inherit"
     }, box);
     el("div", {
       text: "Mensagem da página aberta no navegador da gravação (não é do RaPA)",
-      style: "font-weight:600;color:#8a5300;margin-bottom:4px"
+      style: "font-weight:600;color:#92660A;margin-bottom:4px"
     }, card);
     el("div", {
       text: "Quem escreveu o texto abaixo foi o site. O RaPA nunca pede senha por aqui.",
-      style: "font-size:0.85em;color:#555;margin-bottom:8px"
+      style: "font-size:0.85em;color:#57534E;margin-bottom:8px"
     }, card);
     el("div", {
       text: event.texto || "", "data-rapa-dialogo-texto": "1",
       style: "white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto;" +
-        "padding:8px;background:#f4f4f4;border-radius:4px"
+        "padding:8px;background:#F5F5F4;border-radius:4px"
     }, card);
     var input = null;
     if (asks) {
       input = el("input", {
         type: "text", "aria-label": "Resposta para a página", autocomplete: "off",
-        style: "width:100%;box-sizing:border-box;margin-top:8px;padding:6px 8px;border:1px solid #bbb;border-radius:4px;font:inherit"
+        style: "width:100%;box-sizing:border-box;margin-top:8px;padding:6px 8px;border:1px solid #78716C;border-radius:4px;font:inherit"
       }, card);
       input.value = event.padrao || "";
     }
@@ -427,7 +427,7 @@
     keys.addEventListener("compositionstart", function () { self.composing = true; });
     keys.addEventListener("compositionend", function () { self.composing = false; self.flushText(); });
     keys.addEventListener("input", function () { self.flushText(); });
-    keys.addEventListener("focus", function () { self.canvas.style.outline = "2px solid #1976d2"; });
+    keys.addEventListener("focus", function () { self.canvas.style.outline = "2px solid #DC2626"; });
     keys.addEventListener("blur", function () { self.canvas.style.outline = "none"; });
   };
 

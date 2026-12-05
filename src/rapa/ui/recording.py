@@ -183,7 +183,7 @@ def _session_row(viewer: Viewer, info: RecordingSessionInfo) -> None:
             ).classes("text-caption break-all")
             if info.end_reason and not info.status.live:
                 ui.label(END_REASON_LABELS.get(info.end_reason, "Encerrada.")).classes(
-                    "text-caption text-warning"
+                    "text-caption text-alerta"
                 )
         with ui.row().classes("gap-2"):
             if info.status is RecordingSessionStatus.ACTIVE:
@@ -268,7 +268,7 @@ async def live_page(viewer: Viewer, session_id: str) -> None:
         "(Ctrl+V) e a barra de endereço funcionam. Senhas digitadas aqui não entram na gravação. "
         "Sem atividade por 10 minutos, a gravação termina e o que foi feito se perde."
     ).classes("text-caption")
-    status = ui.label("").classes("text-caption text-warning").mark("aviso-gravacao")
+    status = ui.label("").classes("text-caption text-alerta").mark("aviso-gravacao")
     with ui.row().classes("w-full items-center gap-2"):
         stop_button = ui.button("Parar e revisar", color="negative").mark("parar-e-revisar")
     ui.element("div").classes("w-full").props("id=rapa-ao-vivo").mark("tela-ao-vivo")
@@ -429,7 +429,7 @@ def _source(source: Any) -> None:
     text = (
         "sugestão do modelo" if getattr(source, "value", "") == "modelo" else "sugestão automática"
     )
-    ui.badge(text, color="blue-grey-5").props("outline")
+    ui.badge(text, color="neutro").props("outline")
 
 
 async def review_page(viewer: Viewer, session_id: str) -> None:
@@ -450,7 +450,7 @@ async def review_page(viewer: Viewer, session_id: str) -> None:
     proposals = await backend.get_proposals(sid)
     form = ReviewForm(proposals)
     if not proposals.model_available:
-        with ui.card().classes("w-full bg-orange-1").mark("modelo-indisponivel"):
+        with ui.card().classes("w-full bg-alerta-claro").mark("modelo-indisponivel"):
             ui.label(proposals.model_message or "As propostas do modelo estão indisponíveis.")
     if info.robot_id is not None:
         ui.label(
@@ -535,7 +535,7 @@ def _robot_info_suggestion(form: ReviewForm) -> None:
     if suggestion is None or form.title is None or form.description is None:
         return
     title_field, description_field = form.title, form.description
-    with ui.column().classes("w-full gap-1 p-2 bg-blue-grey-1").mark("sugestao-robo"):
+    with ui.column().classes("w-full gap-1 p-2 bg-neutro-claro").mark("sugestao-robo"):
         ui.label("Sugestão do modelo para quem aprova").classes("text-weight-medium")
         if suggestion.title:
             ui.label(f"Título: {suggestion.title}").mark("sugestao-robo-titulo")

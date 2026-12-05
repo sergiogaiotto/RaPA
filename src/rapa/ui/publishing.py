@@ -282,7 +282,7 @@ async def schedule_page(viewer: Viewer, schedule_id: str) -> None:
                 else:
                     reason = occurrence.reason or ""
                     ui.label(OCCURRENCE_REASON_LABELS.get(reason, reason)).classes(
-                        "text-warning"
+                        "text-alerta"
                     ).mark(f"motivo-{reason}")
 
 
@@ -294,11 +294,11 @@ async def schedule_page(viewer: Viewer, schedule_id: str) -> None:
 def _show_secret(box: ui.column, created: WebhookSecret) -> None:
     hook = created.webhook
     box.clear()
-    with box, ui.card().classes("w-full bg-amber-1").mark("chave-webhook"):
+    with box, ui.card().classes("w-full bg-alerta-claro").mark("chave-webhook"):
         ui.label("Chave de assinatura").classes("text-h6")
         ui.label(
             "Copie a chave agora: ela não aparece de novo. Se perder, troque a chave."
-        ).classes("text-warning text-weight-medium")
+        ).classes("text-alerta text-weight-medium")
         ui.input("Chave", value=created.secret).props("readonly").classes("w-full").mark(
             "valor-chave"
         )
@@ -548,7 +548,10 @@ class NewBatch:
         try:
             preview = await backend.preview_batch(robot.robot_id, self.file[0], self.file[1])
         except InvalidInput as exc:
-            with self.preview_box, ui.card().classes("w-full bg-red-1").mark("erros-planilha"):
+            with (
+                self.preview_box,
+                ui.card().classes("w-full bg-risco-claro").mark("erros-planilha"),
+            ):
                 ui.label(exc.message[:1].upper() + exc.message[1:]).classes("text-negative")
                 for detail in exc.errors:
                     ui.label(detail).classes("text-negative text-caption")
@@ -569,11 +572,13 @@ class NewBatch:
                 marker="colunas-previa",
             )
             if preview.file_errors:
-                with ui.column().classes("w-full bg-red-1 p-2 rounded").mark("erros-planilha"):
+                with (
+                    ui.column().classes("w-full bg-risco-claro p-2 rounded").mark("erros-planilha")
+                ):
                     for message in preview.file_errors:
                         ui.label(message).classes("text-negative")
             if preview.error_rows:
-                with ui.column().classes("w-full bg-red-1 p-2 rounded").mark("erros-linhas"):
+                with ui.column().classes("w-full bg-risco-claro p-2 rounded").mark("erros-linhas"):
                     ui.label(
                         f"{preview.error_rows} linhas com erro; corrija a planilha e envie de novo."
                     ).classes("text-negative text-weight-medium")

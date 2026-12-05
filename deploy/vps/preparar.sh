@@ -1,7 +1,7 @@
 # Roda a cada subida, como root, antes de tudo (serviço preparar do docker-compose.yml da raiz):
 # sorteia as senhas que faltam, cada uma só nos volumes de quem a lê; decide o endereço público
-# (RAPA_DOMINIO ou o hostname da VPS, e RAPA_PORTA_HTTP); põe o Caddyfile e o realm do Keycloak
-# nos volumes deles e acerta o dono das pastas de dados.
+# (RAPA_DOMINIO ou o hostname da VPS, e RAPA_PORTA_HTTP); põe o Caddyfile, o realm e o tema de
+# login do Keycloak nos volumes deles e acerta o dono das pastas de dados.
 set -eu
 umask 022
 sorteia() { python -c 'import secrets; print(secrets.token_hex(32))'; }
@@ -108,6 +108,17 @@ chmod 0444 /publico/dominio /publico/endereco
 # o reinicia quando o preparar muda); o Keycloak só importa o realm se ele ainda não existe.
 install -m 0444 /etc/rapa/Caddyfile /publico/Caddyfile
 install -m 0444 /etc/rapa/realm-rapa.json /importacao/realm-rapa.json
+# O tema da tela de login (o loginTheme do realm): o da imagem, inteiro, no volume que o Keycloak
+# monta em /opt/keycloak/themes/rapa; ele o relê quando reinicia. O compose de antes do tema não
+# monta o volume: a tela fica a padrão do Keycloak, e o resto sobe.
+if [ -d /tema-keycloak ]; then
+  find /tema-keycloak -mindepth 1 -delete
+  cp -R /etc/rapa/tema-keycloak/. /tema-keycloak/
+  chmod -R u=rwX,go=rX /tema-keycloak
+else
+  echo "AVISO: o docker-compose.yml deste projeto é anterior ao tema da tela de login e não" \
+    "monta o volume tema_keycloak. Use o docker-compose.yml novo (deploy/vps/README.md)."
+fi
 
 mkdir -p /dados/trabalho /dados/artefatos /dados/arquivos /dados/sessoes
 chown 10001:10001 /dados /dados/trabalho /dados/artefatos /dados/arquivos /dados/sessoes

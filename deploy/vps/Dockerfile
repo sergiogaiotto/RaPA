@@ -1,5 +1,6 @@
 # Imagem do RaPA numa VPS (docker-compose.yml da raiz do repositório): a imagem de controle com
-# os scripts desta pasta, o Caddyfile, o realm do Keycloak e a configuração de uma máquina só.
+# os scripts desta pasta, o Caddyfile, o realm e o tema de login do Keycloak e a configuração de
+# uma máquina só.
 # O GitHub Actions a publica em ghcr.io/<dono>/rapa-vps (.github/workflows/imagem-vps.yml); o
 # compose só baixa imagens prontas. À mão, da raiz do repositório:
 #
@@ -26,6 +27,8 @@ RUN if [ "$ATUALIZAR_DEBIAN" = 1 ]; then \
     fi
 USER 10001:10001
 COPY preparar.sh ambiente.sh migrar.sh preparar_banco.py Caddyfile realm-rapa.json /etc/rapa/
+# O tema da tela de login do Keycloak (o preparar o põe no volume que o Keycloak monta).
+COPY tema-keycloak /etc/rapa/tema-keycloak/
 # Uma máquina só: execuções e gravações num Chromium local (sem o sandbox do Chromium, que o
 # seccomp padrão do Docker recusa), sem OpenBao, artefatos no volume /dados e sem métricas.
 # O endereço público, as URLs do banco e as chaves vêm do ambiente.sh.

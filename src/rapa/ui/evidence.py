@@ -116,7 +116,7 @@ def _screenshots(run_id: UUID, shots: list[RunArtifact]) -> None:
             url = artifact_url(run_id, shot.name)
             with ui.column().classes("gap-1 items-center"):
                 if shot.status is ArtifactStatus.EXPIRED:
-                    ui.label("expirada").classes("text-caption text-grey-7").mark(
+                    ui.label("expirada").classes("text-caption text-neutro").mark(
                         f"tela-expirada-{shot.name}"
                     )
                 else:
@@ -134,7 +134,7 @@ def _videos(run_id: UUID, videos: list[RunArtifact]) -> None:
     ui.label("Vídeo da falha").classes("text-weight-medium")
     for video in videos:
         if video.status is ArtifactStatus.EXPIRED:
-            ui.label(f"{video.name}: expirado").classes("text-caption text-grey-7").mark(
+            ui.label(f"{video.name}: expirado").classes("text-caption text-neutro").mark(
                 "video-expirado"
             )
             continue
@@ -151,7 +151,7 @@ def _files(run_id: UUID, files: list[RunArtifact]) -> None:
             with ui.row().classes("items-center gap-2"):
                 if item.status is ArtifactStatus.EXPIRED:
                     ui.label(item.name)
-                    ui.label("expirado").classes("text-caption text-grey-7")
+                    ui.label("expirado").classes("text-caption text-neutro")
                 else:
                     ui.link(item.name, artifact_url(run_id, item.name)).mark(f"arquivo-{item.name}")
                 ui.label(f"{_size(item.size)} · {format_datetime(item.created_at)}").classes(
@@ -181,13 +181,13 @@ async def evidence_card(viewer: Viewer, status: RunStatus) -> None:
         if all(expired):
             ui.label(
                 "As evidências desta execução passaram do prazo de retenção e foram apagadas."
-            ).classes("text-caption text-grey-8").mark("evidencias-expiradas")
+            ).classes("text-caption text-neutro-escuro").mark("evidencias-expiradas")
         elif any(expired):
             # O prazo curto de uma execução que deu certo: as telas saem, os arquivos ficam.
             ui.label(
                 "As telas desta execução passaram do prazo de retenção e foram apagadas; "
                 "os arquivos baixados ficam até o prazo das evidências."
-            ).classes("text-caption text-grey-8").mark("capturas-expiradas")
+            ).classes("text-caption text-neutro-escuro").mark("capturas-expiradas")
         shots = [item for item in artifacts if item.kind == SCREENSHOT]
         videos = [item for item in artifacts if item.kind == VIDEO]
         files = [item for item in artifacts if item.kind not in (SCREENSHOT, VIDEO)]

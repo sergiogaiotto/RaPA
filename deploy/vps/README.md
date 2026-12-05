@@ -13,7 +13,7 @@ O [`docker-compose.yml`](../../docker-compose.yml) da raiz do repositório sobe 
 
 ## A imagem
 
-`preparar`, `migracao` e `rapa` usam `ghcr.io/sergiogaiotto/rapa-vps`: a imagem de controle (`deploy/docker/Dockerfile`) com os scripts, o Caddyfile e o realm desta pasta ([Dockerfile](Dockerfile)), só para x86_64. O workflow [`.github/workflows/imagem-vps.yml`](../../.github/workflows/imagem-vps.yml) a constrói, confere (arquivos, scripts e o Chromium aberto como no serviço) e publica:
+`preparar`, `migracao` e `rapa` usam `ghcr.io/sergiogaiotto/rapa-vps`: a imagem de controle (`deploy/docker/Dockerfile`) com os scripts, o Caddyfile, o realm e o tema da tela de login do Keycloak desta pasta ([Dockerfile](Dockerfile)), só para x86_64. O workflow [`.github/workflows/imagem-vps.yml`](../../.github/workflows/imagem-vps.yml) a constrói, confere (arquivos, scripts, o Chromium aberto como no serviço e a tela de login no Keycloak do compose) e publica:
 
 - depois de cada CI verde de um push ao `main` (o commit que o CI testou);
 - toda segunda-feira, com os pacotes do Debian e o Chromium do dia (as correções de segurança), se o CI do commit no `main` passou;
@@ -80,7 +80,7 @@ RAPA_DOMINIO=vps.suaempresa.com.br
 RAPA_PORTA_HTTP=8082
 ```
 
-Depois, **Salvar e implantar**. Num projeto novo, se o painel só deixar definir o `.env` depois da primeira implantação, ela falha no `caddy` (as portas 80 e 443 estão ocupadas); defina as variáveis e implante de novo.
+Depois, **Salvar e implantar**. Num projeto novo, se o painel só deixar definir o `.env` depois da primeira implantação, ela falha no `caddy` (as portas 80 e 443 estão ocupadas) ou, se o hostname da VPS não for um nome DNS completo (`cat /etc/hostname` mostra só `vps`, por exemplo), já no `preparar`, com "ERRO: endereço público inválido"; nos dois casos, defina as variáveis e implante de novo.
 
 O endereço passa a ser `http://vps.suaempresa.com.br:8082`, e o `caddy` publica só a porta 8082. Confira no log do `preparar` as linhas `RaPA: http://vps.suaempresa.com.br:8082` e `AVISO: sem HTTPS`; se ele mostrar `https://`, o compose ou a imagem são anteriores a esta versão. `RAPA_DOMINIO` é o nome que aponta para a VPS, ou o IP dela; sem ela, vale o hostname da VPS, se for um nome DNS completo. Ela leva só o nome: a porta vem de `RAPA_PORTA_HTTP`, que o Compose lê antes de tudo para publicar a porta. Se a VPS tem firewall (na Hostinger, **Segurança** → **Firewall** no painel da VPS), libere a porta.
 
@@ -150,6 +150,8 @@ A empresa de cada pessoa vem da Organização dela no Keycloak; os papéis vêm 
 
 O login pede o usuário (ou e-mail) numa tela e a senha na seguinte: é o fluxo das Organizations do Keycloak 26. O realm não tem envio de e-mail configurado, então "esqueci a senha" fica desligado; a senha é trocada pelo console.
 
+A tela de login do realm `rapa` tem as cores do RaPA: é o tema `rapa` ([`tema-keycloak`](tema-keycloak)), o do Keycloak 26 com a paleta da interface, só no modo claro. O `preparar` o copia da imagem para o volume `tema_keycloak`, que o Keycloak monta em `/opt/keycloak/themes/rapa`, e o realm o escolhe em **Realm settings** → **Themes** → **Login theme**. O console de administração e o realm `master` ficam com o tema padrão do Keycloak.
+
 ## 4. A empresa no RaPA
 
 No **Console web** da VPS (ou por SSH), com o ID copiado no passo 3.2:
@@ -205,6 +207,16 @@ docker image prune -f
 ```
 
 A migração do banco roda sozinha antes de o RaPA subir. O painel guarda o compose importado: se o próprio `docker-compose.yml` mudar, cole o novo no editor do projeto e use **Salvar e implantar**.
+
+### A tela de login numa instalação anterior ao tema
+
+O Keycloak só importa o realm na primeira subida: num realm `rapa` criado antes do tema, a tela de login continua a padrão do Keycloak depois de atualizar. Escolha o tema uma vez, no console (`/sso/admin`, realm **rapa** → **Realm settings** → **Themes** → **Login theme**: `rapa` → **Save**) ou, enquanto o `admin` provisório existir, pelo console da VPS:
+
+```bash
+docker exec rapa-keycloak bash -c '/opt/keycloak/bin/kcadm.sh config credentials --config /tmp/kcadm.config --server http://localhost:8080/sso --realm master --user admin --password "$(cat /segredos/admin)" && /opt/keycloak/bin/kcadm.sh update realms/rapa --config /tmp/kcadm.config -s loginTheme=rapa && rm /tmp/kcadm.config'
+```
+
+Vale na hora, sem reiniciar. Se `rapa` não aparecer na lista de temas, o compose do projeto é anterior ao tema (não monta o volume `tema_keycloak`): cole o `docker-compose.yml` novo no editor do projeto e use **Salvar e implantar**.
 
 Para voltar a uma versão anterior, defina `RAPA_VERSAO=sha-<commit>-<AAAAMMDD>` e implante de novo. Voltar a imagem não volta o banco: se a versão nova aplicou uma migração (`src/rapa/control/migrations/versions`), a `migracao` da anterior sai com `Can't locate revision` e o RaPA fica parado. Nesse caso, restaure o dump feito antes da atualização (seção "Restaurar") com a etiqueta anterior.
 
@@ -292,7 +304,22 @@ O hub de LLM também fica desligado: a revisão da gravação e o conserto mostr
 
   Se ele disser que o `preparar` ou a `migracao` não terminou com sucesso, o motivo está no log do contêiner: `docker logs rapa_rpa-preparar-1` ou `docker logs rapa_rpa-migracao-1`. As outras causas conhecidas: o link `github.com/.../blob/...` em vez do arquivo cru; a imagem `rapa-vps` ainda não publicada ou privada (`denied`, `unauthorized` ou `manifest unknown` no log); um compose com mais de 8192 caracteres, variáveis obrigatórias, `name:` no topo ou `build:` (o deste repositório não tem nada disso); um projeto anterior com o mesmo nome em estado quebrado (apague e recrie).
 - **"Too small: expected string to have >=3 characters"** no nome do projeto: o nome precisa de pelo menos 3 caracteres.
-- **`preparar` sai com "ERRO: endereço público inválido"**: o hostname da VPS não é um nome DNS completo, ou o `RAPA_DOMINIO` não é um (um IP só serve com `RAPA_PORTA_HTTP`). Defina um `RAPA_DOMINIO` válido e implante de novo.
+- **`preparar` sai com "ERRO: endereço público inválido"**: o hostname da VPS não é um nome DNS completo (`cat /etc/hostname`; um nome curto como `vps` não serve), ou o `RAPA_DOMINIO` não é um (um IP só serve com `RAPA_PORTA_HTTP`). Defina um `RAPA_DOMINIO` válido e implante de novo. O painel só diz `service "preparar" didn't complete successfully: exit 1`; o motivo está em `docker logs <projeto>-preparar-1`.
+- **O log do `preparar` diz "(..., de hostname da VPS)" mesmo com as variáveis definidas no painel**: o `.env` do projeto ficou vazio. O Gerenciador Docker roda o compose com `--env-file /docker/<projeto>/.env` (`docker inspect <projeto>-preparar-1 | grep environment_file` mostra o arquivo); confira-o com `cat -A /docker/<projeto>/.env`. Se vier vazio, grave as variáveis nele e suba pelo terminal com o mesmo projeto (aproveita os contêineres e os volumes que o painel criou):
+
+  ```bash
+  printf 'RAPA_DOMINIO=vps.suaempresa.com.br\nRAPA_PORTA_HTTP=8082\n' > /docker/rapa_rpa/.env
+  ```
+
+  ```bash
+  mkdir -p /opt/rapa && curl -fsSL -o /opt/rapa/docker-compose.yml https://raw.githubusercontent.com/sergiogaiotto/RaPA/main/docker-compose.yml
+  ```
+
+  ```bash
+  docker compose -p rapa_rpa -f /opt/rapa/docker-compose.yml --env-file /docker/rapa_rpa/.env up -d
+  ```
+
+  Para atualizar, o mesmo `curl` e o mesmo `docker compose` com `pull` antes do `up -d`. Se **Gerenciar** → **Variáveis de ambiente (.env)** continuar vazio no painel, não use **Salvar e implantar** nesse projeto: ele pode gravar o `.env` vazio de novo.
 - **`preparar` sai com "ERRO: RAPA_DOMINIO (...) pede outro esquema ou outra porta que RAPA_PORTA_HTTP"**: com `RAPA_PORTA_HTTP`, o `RAPA_DOMINIO` tem `https://` ou outra porta. Deixe em `RAPA_DOMINIO` só o nome.
 - **O log do `preparar` diz "AVISO: o esquema e a porta de RAPA_DOMINIO (...) ficam de fora"**: sem `RAPA_PORTA_HTTP`, o endereço é sempre `https://nome` nas portas 80 e 443. Para `http://` numa porta, defina `RAPA_PORTA_HTTP` (seção "Numa porta, sem HTTPS").
 - **O log do `preparar` diz "AVISO: o docker-compose.yml deste projeto é anterior ao RAPA_PORTA_HTTP"**: o projeto guarda um compose antigo. Sem `RAPA_PORTA_HTTP`, nada muda; para usá-la, troque o compose (seção "Numa porta, sem HTTPS").

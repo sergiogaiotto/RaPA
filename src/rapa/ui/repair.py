@@ -28,11 +28,11 @@ from rapa.ui.permissions import can_create
 __all__ = ["can_repair", "can_repair_code", "repair_page"]
 
 _SUGGESTION_COLORS = {
-    RepairSuggestionStatus.CHOSEN: "bg-green-1",
-    RepairSuggestionStatus.NONE: "bg-amber-1",
-    RepairSuggestionStatus.UNAVAILABLE: "bg-amber-1",
-    RepairSuggestionStatus.REFUSED: "bg-amber-1",
-    RepairSuggestionStatus.OFF: "bg-grey-2",
+    RepairSuggestionStatus.CHOSEN: "bg-sucesso-claro",
+    RepairSuggestionStatus.NONE: "bg-alerta-claro",
+    RepairSuggestionStatus.UNAVAILABLE: "bg-alerta-claro",
+    RepairSuggestionStatus.REFUSED: "bg-alerta-claro",
+    RepairSuggestionStatus.OFF: "bg-neutro-claro",
 }
 _LOCATOR_LABELS = {
     "role": "papel",
@@ -98,7 +98,7 @@ def _step_card(view: RepairView) -> None:
         if view.truncated:
             ui.label(
                 "A página era grande demais: o retrato não guardou todos os elementos."
-            ).classes("text-caption text-warning")
+            ).classes("text-caption text-alerta")
 
 
 def _suggestion_card(view: RepairView) -> None:
@@ -169,7 +169,9 @@ def _candidates_card(view: RepairView) -> None:
                         "text-caption"
                     )
                 if candidate.reasons:
-                    ui.label("; ".join(candidate.reasons)).classes("text-caption text-grey-8")
+                    ui.label("; ".join(candidate.reasons)).classes(
+                        "text-caption text-neutro-escuro"
+                    )
 
 
 def _choice_card(viewer: Viewer, run_id: UUID, view: RepairView, result: ui.column) -> None:
@@ -180,7 +182,7 @@ def _choice_card(viewer: Viewer, run_id: UUID, view: RepairView, result: ui.colu
             "de aprovação, valida e publica: ninguém aprova a própria versão."
         ).classes("text-caption")
         if view.blocked_reason is not None:
-            ui.label(view.blocked_reason).classes("text-warning").mark("conserto-bloqueado")
+            ui.label(view.blocked_reason).classes("text-alerta").mark("conserto-bloqueado")
             return
         if not view.candidates:
             return
@@ -202,7 +204,7 @@ def _choice_card(viewer: Viewer, run_id: UUID, view: RepairView, result: ui.colu
             proposal = await backend.create_repair(run_id, str(candidate_id))
             button.disable()
             result.clear()
-            with result, ui.card().classes("w-full bg-green-1").mark("conserto-criado"):
+            with result, ui.card().classes("w-full bg-sucesso-claro").mark("conserto-criado"):
                 ui.label(
                     f"Versão {proposal.version_no} criada como rascunho, com o passo "
                     f"'{proposal.step_id}' consertado."
@@ -224,7 +226,7 @@ def _proposal_card(view: RepairView) -> None:
     proposal = view.proposal
     if proposal is None:
         return
-    with ui.card().classes("w-full bg-blue-1").mark("conserto-pedido"):
+    with ui.card().classes("w-full bg-info-claro").mark("conserto-pedido"):
         ui.label(
             f"Conserto já pedido: versão {proposal.version_no}, com o candidato "
             f"{proposal.candidate_id}, por {proposal.requested_by}."

@@ -20,6 +20,7 @@ services:
       - segredos_keycloak:/segredos/keycloak
       - publico:/publico
       - importacao:/importacao
+      - tema_keycloak:/tema-keycloak
       - dados:/dados
       - /etc/hostname:/host/hostname:ro
     healthcheck:
@@ -127,6 +128,7 @@ services:
       - segredos_keycloak:/segredos:ro
       - publico:/publico:ro
       - importacao:/opt/keycloak/data/import:ro
+      - tema_keycloak:/opt/keycloak/themes/rapa:ro
     depends_on:
       preparar:
         condition: service_completed_successfully
@@ -183,6 +185,7 @@ volumes:
   segredos_keycloak:
   publico:
   importacao:
+  tema_keycloak:
   banco:
   dados:
   caddy_dados:

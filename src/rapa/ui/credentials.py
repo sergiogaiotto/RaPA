@@ -59,9 +59,9 @@ CREDENTIAL_STATUS_LABELS: dict[CredentialStatus, str] = {
 }
 _STATUS_COLORS: dict[CredentialStatus, str] = {
     CredentialStatus.ACTIVE: "positive",
-    CredentialStatus.EXPIRING: "warning",
+    CredentialStatus.EXPIRING: "alerta",
     CredentialStatus.EXPIRED: "negative",
-    CredentialStatus.REVOKED: "grey",
+    CredentialStatus.REVOKED: "neutro-escuro",
 }
 _ZONE = load_zone(DEFAULT_TIMEZONE)
 _BR_DATE = re.compile(r"^(\d{2})/(\d{2})/(\d{4})$")
@@ -124,7 +124,7 @@ async def expiry_banner(viewer: Viewer) -> None:
     if not mine:
         return
     expired = sum(1 for c in mine if c.status is CredentialStatus.EXPIRED)
-    with ui.card().classes("w-full bg-amber-1").mark("aviso-vencimento"):
+    with ui.card().classes("w-full bg-alerta-claro").mark("aviso-vencimento"):
         if expired:
             ui.label(
                 f"{expired} certificado(s) A1 vencido(s): os robôs que dependem deles não rodam."
@@ -400,7 +400,7 @@ def a1_card(
             "com o certificado dentro da validade. O conserto assistido fica desligado."
         ).classes("text-caption")
         if context.problems:
-            with ui.column().classes("w-full bg-amber-1 p-2 rounded").mark("a1-pendencias"):
+            with ui.column().classes("w-full bg-alerta-claro p-2 rounded").mark("a1-pendencias"):
                 ui.label("O que falta para usar o certificado:").classes("text-weight-medium")
                 for problem in context.problems:
                     ui.label(f"• {problem}")
@@ -411,7 +411,7 @@ def a1_card(
             with ui.column().classes("w-full gap-1 border rounded p-2").mark(f"a1-{ref.name}"):
                 ui.label(f"{ref.name} · {ref.origin}").classes("text-weight-medium")
                 if info is None:
-                    ui.label("Não registrado nesta área.").classes("text-warning").mark(
+                    ui.label("Não registrado nesta área.").classes("text-alerta").mark(
                         f"a1-sem-registro-{ref.name}"
                     )
                     continue

@@ -42,6 +42,7 @@ from rapa.ui.labels import (
     format_datetime,
 )
 from rapa.ui.layout import (
+    brand,
     effect_badge,
     error_box,
     no_role_frame,
@@ -243,7 +244,11 @@ async def _login(
     if binding is None and ctx.auth.dev is not None and not cookie_tried:
         # Primeiro cria o cookie de vínculo, que prende o login a este navegador.
         return RedirectResponse(f"/auth/vinculo?volta={quote(return_to, safe='')}", status_code=303)
-    with ui.column().classes("w-full max-w-xl mx-auto p-6 gap-4").mark("pagina-login"):
+    with (
+        ui.column().classes("w-full items-center justify-center rapa-login p-6"),
+        ui.card().classes("w-full max-w-md p-6 gap-4 rapa-login-cartao").mark("pagina-login"),
+    ):
+        brand(ctx.settings.title)
         ui.label(f"Entrar no {ctx.settings.title}").classes("text-h5")
         if logged_out:
             ui.label("Você saiu. Até logo!").classes("text-positive").mark("saiu")
@@ -302,7 +307,7 @@ def _robot_card(viewer: Viewer, summary: RobotSummary) -> None:
             ui.label(summary.title).classes("text-h6")
             with ui.row().classes("items-center gap-2"):
                 effect_badge(summary.effect)
-                ui.badge(f"versão {summary.version_no}", color="blue-grey-6")
+                ui.badge(f"versão {summary.version_no}", color="neutro-escuro")
         ui.label(summary.description)
         ui.label(f"Nome técnico: {summary.slug}").classes("text-caption")
         with ui.row().classes("gap-2"):
@@ -511,7 +516,7 @@ def _approval_card(
             effect_badge(version.manifest.effect())
         ui.label(f"Impressão digital: {version.fingerprint[:16]}…").classes("text-caption")
         if version.violations:
-            with ui.column().classes("w-full bg-red-1 p-2 rounded").mark("violacoes"):
+            with ui.column().classes("w-full bg-risco-claro p-2 rounded").mark("violacoes"):
                 ui.label("Problemas encontrados pelo portão de política:").classes(
                     "text-negative text-weight-medium"
                 )
@@ -546,7 +551,7 @@ def _approval_card(
                     "validar"
                 )
             else:
-                ui.label(reason).classes("text-warning").mark("motivo-validar")
+                ui.label(reason).classes("text-alerta").mark("motivo-validar")
         elif version.status is VersionStatus.VALIDATED:
             required = version.approvals_required
             if _counts_approvals(version):
@@ -573,7 +578,7 @@ def _approval_card(
                     color="positive",
                 ).mark("publicar")
             else:
-                ui.label(reason).classes("text-warning").mark("motivo-publicar")
+                ui.label(reason).classes("text-alerta").mark("motivo-publicar")
 
 
 def _diff_base(
@@ -602,7 +607,7 @@ def _diff_card(base: RobotVersionInfo | None, selected: RobotVersionInfo) -> Non
         if diff.raises_effect:
             ui.label(
                 "Atenção: esta versão grava mais coisas no sistema de destino do que a anterior."
-            ).classes("text-warning text-weight-medium").mark("efeito-aumentou")
+            ).classes("text-alerta text-weight-medium").mark("efeito-aumentou")
         sections = (
             ("Passos novos", diff.added, "passo-novo"),
             ("Passos removidos", diff.removed, "passo-removido"),
@@ -704,7 +709,7 @@ async def _execute(viewer: Viewer, slug: str) -> None:
         effect_badge(summary.effect)
     ui.label(summary.description)
     if not can_run(viewer.principal, summary.area_id):
-        ui.label("Você não tem permissão para executar este robô.").classes("text-warning")
+        ui.label("Você não tem permissão para executar este robô.").classes("text-alerta")
         return
     confirm: ui.checkbox | None = None
     if summary.effect is Effect.IRREVERSIBLE:
@@ -712,7 +717,7 @@ async def _execute(viewer: Viewer, slug: str) -> None:
             "Este robô faz uma ação irreversível no sistema de destino (por exemplo, emitir um documento)."
         ).classes("text-negative")
     elif summary.effect is Effect.WRITE:
-        ui.label("Este robô grava dados no sistema de destino.").classes("text-warning")
+        ui.label("Este robô grava dados no sistema de destino.").classes("text-alerta")
     with ui.card().classes("w-full"):
         form = SchemaForm(summary.input_schema)
         form.build()
@@ -802,7 +807,7 @@ class RunPanel:
 
     def build(self) -> None:
         self.container = ui.column().classes("w-full gap-2").mark(f"execucao-{self.status.run_id}")
-        self.notice = ui.label("").classes("text-caption text-warning").mark("aviso-atualizacao")
+        self.notice = ui.label("").classes("text-caption text-alerta").mark("aviso-atualizacao")
         self.notice.visible = False
         self._render()
         if not self.status.state.finished:
@@ -830,9 +835,9 @@ class RunPanel:
                 details.append(["Posição na fila", str(status.queue_position)])
             simple_table(["", ""], details)
             if status.state is RunState.INDETERMINATE:
-                ui.label(_INDETERMINATE_HELP).classes("text-purple-9").mark("indeterminada")
+                ui.label(_INDETERMINATE_HELP).classes("text-ia-escuro").mark("indeterminada")
             if status.error_message or status.error_code:
-                with ui.column().classes("w-full bg-red-1 p-2 rounded").mark("erro-execucao"):
+                with ui.column().classes("w-full bg-risco-claro p-2 rounded").mark("erro-execucao"):
                     ui.label(status.error_message or "A execução falhou.").classes("text-negative")
                     if status.error_code:
                         ui.label(f"Código: {status.error_code}").classes("text-caption")

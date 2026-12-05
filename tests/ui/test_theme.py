@@ -45,8 +45,11 @@ _TYPOGRAPHY = re.compile(
     r"|right|justify|uppercase|lowercase|capitalize|strike|no-wrap|truncate)$"
 )
 _CLASS = re.compile(r"\b(bg|text)-([a-z][a-z0-9-]*)")
-# color=..., text_color=... (argumentos) e color=... dentro de .props("...").
-_COLOR_ARG = re.compile(r"""(?<![A-Za-z])(?:text_|text-)?color=["']?([^\s"',)]+)""")
+# color=..., text_color=... (argumentos) e color=... dentro de .props("..."), com a aspa: sem
+# ela, o valor é uma variável (color=EFFECT_COLORS[effect]) ou um nome dentro de props.
+_COLOR_ARG = re.compile(r"""(?<![A-Za-z])(?:text_|text-)?color=(["']?)([^\s"',()]+)""")
+# Uma variável sem aspas, conferida no dicionário dela: CORES[x], CONSTANTE, objeto.atributo.
+_VARIABLE = re.compile(r"[A-Za-z_][\w.]*\[[^\]]*\]|[A-Z_][A-Z0-9_]*|[A-Za-z_]\w*\.[\w.]+")
 _QUOTED = re.compile(r"""["']([a-z][a-z0-9-]*)["']""")
 _HEX = re.compile(r"#[0-9A-Fa-f]{3,8}\b")
 # Cores nomeadas do CSS que alguém escreveria à mão no lugar da paleta.
@@ -134,38 +137,66 @@ def test_status_badges_use_theme_colors(colors: Mapping[Enum, str], members: typ
     assert set(colors.values()) <= SCREEN_NAMES
 
 
-@pytest.mark.parametrize("source", SOURCES, ids=lambda path: path.name)
-def test_screens_use_only_theme_colors(source: Path) -> None:
-    text = source.read_text(encoding="utf-8")
+def _wrong_colors(text: str) -> list[str]:
+    """As cores de um arquivo de telas que não são do tema (ou que são só de fundo)."""
     wrong: list[str] = []
     for kind, name in _CLASS.findall(text):
         if kind == "text" and _TYPOGRAPHY.match(name):
             continue
         if name not in SCREEN_NAMES:
             wrong.append(f"{kind}-{name}")
-    # Uma variável (color=EFFECT_COLORS[...]) é conferida no dicionário dela.
-    wrong += [
-        name
-        for name in _COLOR_ARG.findall(text)
-        if name not in SCREEN_NAMES and not re.fullmatch(r"[A-Za-z_][\w.\[\]]*", name)
-    ]
+    for quote, value in _COLOR_ARG.findall(text):
+        if value in SCREEN_NAMES or (not quote and _VARIABLE.fullmatch(value)):
+            continue
+        wrong.append(value)
     wrong += [name for name in _QUOTED.findall(text) if FACTORY_NAME.match(name)]
     wrong += sorted(_hex(text) - _palette_hex())
     wrong += re.findall(r"\b(?:bg|text)-\[[^\]]*\]|\bui\.colors\(", text)
+    return wrong
+
+
+@pytest.mark.parametrize("source", SOURCES, ids=lambda path: path.name)
+def test_screens_use_only_theme_colors(source: Path) -> None:
+    wrong = _wrong_colors(source.read_text(encoding="utf-8"))
     assert not wrong, f"cores fora do tema em {source.name}: {sorted(set(wrong))}"
 
 
-def test_screen_check_catches_what_it_should() -> None:
-    """As expressões do teste acima pegam os jeitos de escrever uma cor de fábrica."""
-    assert _COLOR_ARG.findall('.props("flat color=red-9")') == ["red-9"]
-    assert _COLOR_ARG.findall('ui.button("x", color="#1976d2")') == ["#1976d2"]
-    assert _COLOR_ARG.findall("ui.label().props('text-color=orange')") == ["orange"]
-    assert _COLOR_ARG.findall('ui.badge("x", text_color="grey")') == ["grey"]
-    assert _COLOR_ARG.findall("ui.badge(t, color=EFFECT_COLORS[effect])") == [
-        "EFFECT_COLORS[effect]"
-    ]
-    assert _CLASS.findall('.classes(f"bg-{tom}-1 text-warning")') == [("text", "warning")]
-    assert "warning" not in SCREEN_NAMES
+@pytest.mark.parametrize(
+    "code",
+    [
+        '.props("flat color=red-9")',
+        '.props("flat color=red")',
+        '.props("color=amber")',
+        '.props("color=warning")',
+        "ui.label().props('text-color=orange')",
+        'ui.badge("Vence em breve", color="warning")',
+        'ui.button("x", color="#1976d2")',
+        'ui.badge("x", text_color="grey")',
+        'ui.badge("x", color=cor)',
+        '.classes(f"bg-{tom}-1 text-warning")',
+        '.classes("bg-red-1")',
+        '.classes("text-[#123456]")',
+        'ui.colors(primary="#000000")',
+        '.style("color: #1976d2")',
+    ],
+)
+def test_screen_check_catches_what_it_should(code: str) -> None:
+    assert _wrong_colors(code)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "ui.badge(t, color=EFFECT_COLORS[effect])",
+        "ui.badge(t, color=_STATUS_COLORS[info.status])",
+        'ui.badge(t, color="alerta" if frozen else "positive")',
+        '.props("flat dense color=negative")',
+        '.classes("text-caption text-alerta bg-risco-claro")',
+        'ui.notify("Atenção.", type="warning")',
+    ],
+)
+def test_screen_check_accepts_the_theme(code: str) -> None:
+    assert _wrong_colors(code) == []
 
 
 def test_live_view_script_uses_the_palette() -> None:

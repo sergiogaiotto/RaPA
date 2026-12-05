@@ -293,6 +293,21 @@ O hub de LLM também fica desligado: a revisão da gravação e o conserto mostr
   Se ele disser que o `preparar` ou a `migracao` não terminou com sucesso, o motivo está no log do contêiner: `docker logs rapa_rpa-preparar-1` ou `docker logs rapa_rpa-migracao-1`. As outras causas conhecidas: o link `github.com/.../blob/...` em vez do arquivo cru; a imagem `rapa-vps` ainda não publicada ou privada (`denied`, `unauthorized` ou `manifest unknown` no log); um compose com mais de 8192 caracteres, variáveis obrigatórias, `name:` no topo ou `build:` (o deste repositório não tem nada disso); um projeto anterior com o mesmo nome em estado quebrado (apague e recrie).
 - **"Too small: expected string to have >=3 characters"** no nome do projeto: o nome precisa de pelo menos 3 caracteres.
 - **`preparar` sai com "ERRO: endereço público inválido"**: o hostname da VPS não é um nome DNS completo (`cat /etc/hostname`; um nome curto como `vps` não serve), ou o `RAPA_DOMINIO` não é um (um IP só serve com `RAPA_PORTA_HTTP`). Defina um `RAPA_DOMINIO` válido e implante de novo. O painel só diz `service "preparar" didn't complete successfully: exit 1`; o motivo está em `docker logs <projeto>-preparar-1`.
+- **O log do `preparar` diz "(..., de hostname da VPS)" mesmo com as variáveis definidas no painel**: o `.env` do projeto ficou vazio. O Gerenciador Docker roda o compose com `--env-file /docker/<projeto>/.env` (`docker inspect <projeto>-preparar-1 | grep environment_file` mostra o arquivo); confira-o com `cat -A /docker/<projeto>/.env`. Se vier vazio, grave as variáveis nele e suba pelo terminal com o mesmo projeto (aproveita os contêineres e os volumes que o painel criou):
+
+  ```bash
+  printf 'RAPA_DOMINIO=vps.suaempresa.com.br\nRAPA_PORTA_HTTP=8082\n' > /docker/rapa_rpa/.env
+  ```
+
+  ```bash
+  mkdir -p /opt/rapa && curl -fsSL -o /opt/rapa/docker-compose.yml https://raw.githubusercontent.com/sergiogaiotto/RaPA/main/docker-compose.yml
+  ```
+
+  ```bash
+  docker compose -p rapa_rpa -f /opt/rapa/docker-compose.yml --env-file /docker/rapa_rpa/.env up -d
+  ```
+
+  Para atualizar, o mesmo `curl` e o mesmo `docker compose` com `pull` antes do `up -d`. Se **Gerenciar** → **Variáveis de ambiente (.env)** continuar vazio no painel, não use **Salvar e implantar** nesse projeto: ele pode gravar o `.env` vazio de novo.
 - **`preparar` sai com "ERRO: RAPA_DOMINIO (...) pede outro esquema ou outra porta que RAPA_PORTA_HTTP"**: com `RAPA_PORTA_HTTP`, o `RAPA_DOMINIO` tem `https://` ou outra porta. Deixe em `RAPA_DOMINIO` só o nome.
 - **O log do `preparar` diz "AVISO: o esquema e a porta de RAPA_DOMINIO (...) ficam de fora"**: sem `RAPA_PORTA_HTTP`, o endereço é sempre `https://nome` nas portas 80 e 443. Para `http://` numa porta, defina `RAPA_PORTA_HTTP` (seção "Numa porta, sem HTTPS").
 - **O log do `preparar` diz "AVISO: o docker-compose.yml deste projeto é anterior ao RAPA_PORTA_HTTP"**: o projeto guarda um compose antigo. Sem `RAPA_PORTA_HTTP`, nada muda; para usá-la, troque o compose (seção "Numa porta, sem HTTPS").
